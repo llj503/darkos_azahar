@@ -27,9 +27,9 @@
 | 版本 | Azahar 2127.1（tag `b354888`），2026-12-07 从 2126.2 升级 |
 | 交叉编译 | trixie chroot，aarch64 gcc 14.2 + arm64 Qt 6.8.2 + LTO（`-flto=auto`），`ENABLE_FFMPEG=OFF`，成功 |
 | 产物 | `azahar-qt`，37 MB PIE，GLIBC 上限 2.38 |
-| SHA256 | `52ef2d317cf601deb736a11f2833e6c4964f041e5ba40e9c4328be77570dfc66` |
-| 运行包 | `azahar-qt-bundle-2127.1.tar.zst`，58 MB（解压 150 MB），108 个库、12 个 Qt 插件 |
-| 运行包 SHA256 | `fd8dbf59644a826426febaa5647d515aa44896e9dee425147bf29d47dce2b38a` |
+| SHA256 | `e823ab0867c2c7cb6e1bfd07018e1d8bdbd9305abcc1ea438f63418b567efc12` |
+| 运行包 | `azahar-qt-bundle-2127.1.tar.zst`，58 MB（解压 151 MB），108 个库、12 个 Qt 插件 |
+| 运行包 SHA256 | `192d0d9263f5832be7f2304261e27654cb8e3a419a6d38b7a826a342858f0631` |
 | qemu 验证 | glibc 2.41 下 `ldd` 零缺项；三个平台插件可加载 |
 | 设备启动 | 经 `azahar.sh azahar-qt` 启动《马里奥赛车7 汉化版》，内部日志版本 `b354888`，OpenGL ES 3.2 / Mali-G52，DSP/存档初始化；约 95 秒后实体 Select+Start 退出，ES/音频恢复 |
 | 显示 | NGP45HT 4.3 英寸 1024×768，Wayland + Weston kiosk |
@@ -48,6 +48,8 @@
 
 > **2127.1 升级说明（2026-12-07）**：上游 2126.2 → 2127.1 共 176 个提交、1441 个文件；2127.0 是大版本（FastInterp、ROM Bundle `.bcxi/.bcci/.bcia`、实验性 MSAA、免费相机、延迟优化），并把许可证改为 **GPLv3+**；2127.1 修复了 surface recycling 性能回退、Vulkan Skip Duplicate Frames、Anime4K Vulkan 和触屏幻影输入等问题。2127.0 会清空旧着色器缓存，首次运行需要重新预热。本项目的三个 Qt 补丁已按 2127.1 重生成到 `patches/qt/2127.1/`，2126.2 原补丁保留在 `patches/qt/2126.2/`，三方合并只有 `citra_qt.h` 的 `<set>`/`<string>` include 冲突；关闭了 2127.1 默认开启的 `ENABLE_FFMPEG`（设备不用影片播放）。本次实机覆盖启动、OpenGL 渲染、DSP/音频和实体退出键；OSD、布局编辑器、背景、流式存档沿用 2126.2 的实机结果，2127.1 尚未逐项复测。**2126.2 的 31 个核心/渲染性能补丁仍保留在 `patches/core/`，但基于 2126.2，无法直接套到 2127.1（000 在 dynarmic 上即失败），所以 2127.1 默认路径不启用性能栈；需要原性能构建时用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`（建议干净源码树）。** NGP45HT 上另有独立的 `/opt/azahar-rf`（azahar-rf experimental `9399f27`），本次未改动。
 
+> **OSD 关闭闪退修复（2026-12-07）**：2127.1 上打开菜单再关闭时，恢复 frame limiter 会让 Mali 驱动 SIGSEGV（systemd 139，core 落在 `libmali-bifrost-g52-g29p1.so` 的 shader/blend 生成区域，PC 每次相同）。2126.2 同一 OSD 代码没有这个问题。修复版 2127.1 **不再 emit `pauseRequested`/`resumeRequested`**：菜单叠加在继续运行的游戏上，打开菜单时用 `EVIOCGRAB` 独占手柄，关闭/退出时释放；OSD 表面保留，不再在关闭时 hide。调试版连续 3 次开关 OSD 稳定，生产二进制 `e823ab08…` 已部署；2126.2 性能构建仍保留暂停行为。
+
 关键实现：
 
 - `device/azahar-qt.sh` 通过 transient systemd service 停 ES、起 `/opt/vita3k/weston`，再以 `ark` 运行 Azahar。
@@ -60,7 +62,7 @@
 - 界面语言：系统页「界面语言」（中文 / English）即时重建全部页面与提示，写入 `osd.ini` 的 `[ui] language`（`zh` / `en`，默认中文）；进程启动时读取，因此重启游戏后保持。文案集中在 `Tr(中文, English)` 辅助函数，覆盖菜单、页签、横幅提示、布局编辑器和底部按键提示。
 - 帧率显示：Video 页「显示帧率」写 `osd.ini` 的 `[ui] show_fps`（默认关闭）。开启后 OSD 子表面保持可见，`PollInput` 每 500 ms 重绘右上角圆角角标；帧率取 `Core::System::GetInstance().GetLastPerfStats().game_fps`（主窗口每秒 `GetAndResetPerfStats` 写入，`GetLastPerfStats` 非破坏性读取），无效时显示 `-- FPS`。菜单打开（暂停）时不绘制角标，返回游戏由 `FinishResume` 保持角标；长按退出和退出确认后设置 `m_exiting`，避免角标在退出过程中重新出现。列表行高与可见行数统一由 `ListRowHeight()` / `ListVisibleRows()` 计算，修复视频页第 10 项起选中行不滚动、被底部提示栏遮挡的问题。
 - 模拟速度：Video 页「模拟速度」按原生速度百分比写入 `frame_limit`（25% / 50% / 100%（原生）/ 不限速）。旧版把该百分比误标成 FPS，选「30 FPS」实际是 30% 速度，60 FPS 游戏只剩 18 FPS；已改为百分比选项。每游戏覆盖保存已实机验证（50% → 100% 均正确写入 `custom/0004000000137E00.ini`）；Vulkan + 100% 下文件选择画面实测 58 FPS。
-- OSD 菜单输入直读内核 evdev（按名称定位 `rk3562-joystick`，独立线程非阻塞 `read` 解析事件，原子缓存按键/摇杆按下计数，16 ms 轮询补放未处理的按下），不经过 SDL，也不消费核心输入；通过 frame limiter 暂停/恢复，不停止 `EmuThread`。游戏本身输入仍走 SDL。
+- OSD 菜单输入直读内核 evdev（按名称定位 `rk3562-joystick`，独立线程非阻塞 `read` 解析事件，原子缓存按键/摇杆按下计数，16 ms 轮询补放未处理的按下），不经过 SDL，也不消费核心输入。2126.2 通过 frame limiter 暂停/恢复，不停止 `EmuThread`；2127.1 为规避 Mali resume 崩溃，菜单**不暂停帧推进**，打开期间 `EVIOCGRAB` 独占手柄，关闭/退出释放。游戏本身输入仍走 SDL。
 - 布局编辑器按 4:3 预览和网格绘制，蓝色 TOP / 琥珀色 BOTTOM；步长 10 px，最小 80×60，上限 2048，摇杆连续触发 90 ms。自定义坐标构成虚拟画布，`Layout::CustomFrameLayout` 按窗口等比缩放并居中（截图/录像路径传画布尺寸，保持 1:1），编辑器同步显示「缩放 N%」。进入时将 `layout_option` 切到 Custom(6)，保存时 `QtConfig::SaveCustomLayoutValues()` 写全局 `custom_*`，不走每游戏覆盖。
 - 自定义背景由 Qt 前端用 `QImage` 解码（RGBX8888，超过 2048 先缩放），经 `RendererBase::SetBackgroundImage` 线程安全地交给 OpenGL 渲染器；`RendererOpenGL::DrawBackground` 在 `DrawScreens` 清屏后、双屏之前上传纹理并绘制全屏四边形，等比裁剪填满窗口。核心没有图像解码器，因此解码放在前端；Vulkan 后端暂不实现。选择结果写入独立的 `config/azahar-emu/osd.ini`，不参与核心设置，也不随每游戏覆盖保存。
 - OSD 使用 `WA_NativeWindow` + `WA_DontCreateNativeAncestors` 成为原生 Wayland 子表面。普通子 QWidget 在同级原生 `OpenGLRenderWidget` 存在时首次能画、之后收不到 `paintEvent`，这是“高亮不动”的真正原因；改用原生子表面后每次仅 `repaint()`，避免重建成闪烁。

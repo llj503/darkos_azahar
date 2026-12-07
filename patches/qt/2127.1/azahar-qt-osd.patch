@@ -1,5 +1,5 @@
 diff --git a/src/citra_qt/CMakeLists.txt b/src/citra_qt/CMakeLists.txt
-index 8723f058a..c67559e88 100644
+index 8723f05..c67559e 100644
 --- a/src/citra_qt/CMakeLists.txt
 +++ b/src/citra_qt/CMakeLists.txt
 @@ -172,6 +172,8 @@ add_library(citra_qt STATIC EXCLUDE_FROM_ALL
@@ -12,7 +12,7 @@ index 8723f058a..c67559e88 100644
      qt_image_interface.cpp
      qt_image_interface.h
 diff --git a/src/citra_qt/citra_qt.cpp b/src/citra_qt/citra_qt.cpp
-index f60a1083d..3524174c4 100644
+index f60a108..3524174 100644
 --- a/src/citra_qt/citra_qt.cpp
 +++ b/src/citra_qt/citra_qt.cpp
 @@ -76,6 +76,7 @@
@@ -189,7 +189,7 @@ index f60a1083d..3524174c4 100644
          HideFullscreen();
      }
 diff --git a/src/citra_qt/citra_qt.h b/src/citra_qt/citra_qt.h
-index de46eefad..cc9b5708d 100644
+index de46eef..cc9b570 100644
 --- a/src/citra_qt/citra_qt.h
 +++ b/src/citra_qt/citra_qt.h
 @@ -7,6 +7,7 @@
@@ -220,7 +220,7 @@ index de46eefad..cc9b5708d 100644
      // Hotkeys
      bool turbo_mode_active = false;
 diff --git a/src/citra_qt/configuration/config.cpp b/src/citra_qt/configuration/config.cpp
-index 587057ab1..d836c4f1b 100644
+index 587057a..d836c4f 100644
 --- a/src/citra_qt/configuration/config.cpp
 +++ b/src/citra_qt/configuration/config.cpp
 @@ -941,6 +941,21 @@ void QtConfig::ReadWebServiceValues() {
@@ -246,7 +246,7 @@ index 587057ab1..d836c4f1b 100644
      if (global) {
          SaveControlValues();
 diff --git a/src/citra_qt/configuration/config.h b/src/citra_qt/configuration/config.h
-index 524192ccc..dd9aade8c 100644
+index 524192c..dd9aade 100644
 --- a/src/citra_qt/configuration/config.h
 +++ b/src/citra_qt/configuration/config.h
 @@ -23,6 +23,7 @@ public:
@@ -259,10 +259,10 @@ index 524192ccc..dd9aade8c 100644
      static const std::array<std::array<int, 5>, Settings::NativeAnalog::NumAnalogs> default_analogs;
 diff --git a/src/citra_qt/osd_overlay.cpp b/src/citra_qt/osd_overlay.cpp
 new file mode 100644
-index 000000000..8f29ac3ef
+index 0000000..5f70bc8
 --- /dev/null
 +++ b/src/citra_qt/osd_overlay.cpp
-@@ -0,0 +1,1759 @@
+@@ -0,0 +1,1781 @@
 +// Copyright 2026 Azahar Emulator Project
 +// Licensed under GPLv3 or any later version
 +// Refer to the license.txt file included.
@@ -333,6 +333,12 @@ index 000000000..8f29ac3ef
 +
 +    uint32_t GetPressCount(size_t index) const {
 +        return index < kNumButtons ? m_press_count[index].load(std::memory_order_relaxed) : 0;
++    }
++
++    void SetGrab(bool grab) {
++        if (m_fd >= 0) {
++            ::ioctl(m_fd, EVIOCGRAB, grab ? 1 : 0);
++        }
 +    }
 +
 +    std::tuple<float, float> GetStick() const {
@@ -654,6 +660,9 @@ index 000000000..8f29ac3ef
 +    if (m_banner_timer) {
 +        m_banner_timer->stop();
 +    }
++    if (m_gamepad) {
++        m_gamepad->SetGrab(false);
++    }
 +    hide();
 +}
 +
@@ -726,7 +735,9 @@ index 000000000..8f29ac3ef
 +            m_last_fps_paint = NowMs();
 +            repaint();
 +        } else {
-+            hide();
++            show();
++            raise();
++            repaint();
 +        }
 +    }
 +}
@@ -985,6 +996,9 @@ index 000000000..8f29ac3ef
 +    AddAction(exit_confirm, Tr("确认退出", "Confirm Exit"),
 +              Tr("返回游戏列表", "Return to the game list"),
 +              [this] {
++                  if (m_gamepad) {
++                      m_gamepad->SetGrab(false);
++                  }
 +                  hide();
 +                  m_open = false;
 +                  m_exiting = true;
@@ -999,6 +1013,9 @@ index 000000000..8f29ac3ef
 +    AddAction(restart_confirm, Tr("确认重启", "Confirm Restart"),
 +              Tr("立即重启", "Restart now"),
 +              [this] {
++                  if (m_gamepad) {
++                      m_gamepad->SetGrab(false);
++                  }
 +                  hide();
 +                  m_open = false;
 +                  emit restartRequested();
@@ -1198,6 +1215,9 @@ index 000000000..8f29ac3ef
 +                emit customLayoutChanged(true);
 +            }
 +            m_open = false;
++            if (m_gamepad) {
++                m_gamepad->SetGrab(false);
++            }
 +            hide();
 +            m_exiting = true;
 +            emit exitRequested();
@@ -1317,7 +1337,10 @@ index 000000000..8f29ac3ef
 +    show();
 +    raise();
 +    repaint();
-+    emit pauseRequested();
++    if (m_gamepad) {
++        m_gamepad->SetGrab(true);
++    }
++    // emit pauseRequested();
 +}
 +
 +void OsdOverlay::RequestResume(Button button) {
@@ -1336,16 +1359,15 @@ index 000000000..8f29ac3ef
 +    }
 +    m_resume_pending = false;
 +    m_open = false;
-+    LOG_INFO(Frontend, "OSD resumed");
-+    if (m_show_fps) {
-+        show();
-+        raise();
-+        m_last_fps_paint = NowMs();
-+        repaint();
-+    } else {
-+        hide();
++    if (m_gamepad) {
++        m_gamepad->SetGrab(false);
 +    }
-+    emit resumeRequested();
++    LOG_INFO(Frontend, "OSD resumed");
++    show();
++    raise();
++    m_last_fps_paint = NowMs();
++    repaint();
++    // emit resumeRequested();
 +}
 +
 +void OsdOverlay::MoveSelection(int delta) {
@@ -2024,7 +2046,7 @@ index 000000000..8f29ac3ef
 +}
 diff --git a/src/citra_qt/osd_overlay.h b/src/citra_qt/osd_overlay.h
 new file mode 100644
-index 000000000..81607b034
+index 0000000..81607b0
 --- /dev/null
 +++ b/src/citra_qt/osd_overlay.h
 @@ -0,0 +1,197 @@
@@ -2226,7 +2248,7 @@ index 000000000..81607b034
 +    QTimer* m_banner_timer = nullptr;
 +};
 diff --git a/src/citra_qt/util/graphics_device_info.cpp b/src/citra_qt/util/graphics_device_info.cpp
-index f8921c56f..d51b56fff 100644
+index f8921c5..d51b56f 100644
 --- a/src/citra_qt/util/graphics_device_info.cpp
 +++ b/src/citra_qt/util/graphics_device_info.cpp
 @@ -33,6 +33,10 @@ QString GetOpenGLRenderer() {
@@ -2249,7 +2271,7 @@ index f8921c56f..d51b56fff 100644
      return result;
  }
 diff --git a/src/core/frontend/framebuffer_layout.cpp b/src/core/frontend/framebuffer_layout.cpp
-index 2c823a53b..eac9bc6a9 100644
+index 2c823a5..eac9bc6 100644
 --- a/src/core/frontend/framebuffer_layout.cpp
 +++ b/src/core/frontend/framebuffer_layout.cpp
 @@ -2,6 +2,7 @@
@@ -2296,7 +2318,7 @@ index 2c823a53b..eac9bc6a9 100644
      if (is_swapped) {
          res.top_screen = bot_screen;
 diff --git a/src/video_core/renderer_base.cpp b/src/video_core/renderer_base.cpp
-index ae9f38d5a..c56e3fa2b 100644
+index ae9f38d..c56e3fa 100644
 --- a/src/video_core/renderer_base.cpp
 +++ b/src/video_core/renderer_base.cpp
 @@ -93,4 +93,16 @@ void RendererBase::RequestScreenshot(void* data, std::function<void(bool)> callb
@@ -2317,7 +2339,7 @@ index ae9f38d5a..c56e3fa2b 100644
 +}
  } // namespace VideoCore
 diff --git a/src/video_core/renderer_base.h b/src/video_core/renderer_base.h
-index 48d25f451..5a3113e3a 100644
+index 48d25f4..5a3113e 100644
 --- a/src/video_core/renderer_base.h
 +++ b/src/video_core/renderer_base.h
 @@ -4,6 +4,8 @@
@@ -2365,7 +2387,7 @@ index 48d25f451..5a3113e3a 100644
      f32 current_fps = 0.0f; /// Current framerate, should be set by the renderer
      u64 current_frame = 0;  /// Current frame, should be set by the renderer
 diff --git a/src/video_core/renderer_opengl/renderer_opengl.cpp b/src/video_core/renderer_opengl/renderer_opengl.cpp
-index 8244a83fa..bdc82cb64 100644
+index 8244a83..bdc82cb 100644
 --- a/src/video_core/renderer_opengl/renderer_opengl.cpp
 +++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
 @@ -721,6 +721,7 @@ void RendererOpenGL::DrawScreens(const Layout::FramebufferLayout& layout, bool f
@@ -2480,7 +2502,7 @@ index 8244a83fa..bdc82cb64 100644
      state.blend.src_rgb_func = GL_CONSTANT_ALPHA;
      state.blend.src_a_func = GL_CONSTANT_ALPHA;
 diff --git a/src/video_core/renderer_opengl/renderer_opengl.h b/src/video_core/renderer_opengl/renderer_opengl.h
-index 23a051381..2ddfeb26c 100644
+index 23a0513..2ddfeb2 100644
 --- a/src/video_core/renderer_opengl/renderer_opengl.h
 +++ b/src/video_core/renderer_opengl/renderer_opengl.h
 @@ -66,6 +66,7 @@ private:

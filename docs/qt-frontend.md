@@ -2,7 +2,7 @@
 
 Azahar 自带的 Qt 前端（`azahar-qt`），不经过 RetroArch。交叉编译在 x86_64 Debian/Ubuntu 上完成，不需要 root。
 
-**状态（2026-12-07）**：主线 Qt 前端已从 2126.2 升级到 **Azahar 2127.1**（上游 tag `b354888`），并在 NGP45HT（4.3 英寸 1024×768，RK3562 / Debian 13 / glibc 2.41 / Mali G52）经 ES 入口实机进入《马里奥赛车7 汉化版》：OpenGL ES 3.2、DSP 初始化、ALSA PCM `RUNNING`，实体 Select+Start 退出后 ES、killer_daemon、ogage 和音频恢复。2126.2 上的 OSD（简体中文 / English）、自定义布局编辑器、自定义背景和低内存流式存档功能沿用原有实现；2127.1 补丁编译通过，本次实机重点是启动/渲染/退出，OSD 各页未逐项复测。上游 2127.0 起许可证为 GPLv3+；2127.0 会清空着色器缓存，首次运行需预热。
+**状态（2026-12-07）**：主线 Qt 前端已从 2126.2 升级到 **Azahar 2127.1**（上游 tag `b354888`），并在 NGP45HT（4.3 英寸 1024×768，RK3562 / Debian 13 / glibc 2.41 / Mali G52）经 ES 入口实机进入《马里奥赛车7 汉化版》：OpenGL ES 3.2、DSP 初始化、ALSA PCM `RUNNING`，实体 Select+Start 退出后 ES、killer_daemon、ogage 和音频恢复。2126.2 上的 OSD（简体中文 / English）、自定义布局编辑器、自定义背景和低内存流式存档功能沿用原有实现；2127.1 补丁编译通过。**2127.1 的 OSD 关闭 SIGSEGV 已定位并修复**：2127.1 的 frame limiter pause/resume 会让 Mali 驱动崩溃；修复版菜单不暂停帧推进，菜单期间 `EVIOCGRAB` 独占手柄，关闭时保留表面并释放手柄。上游 2127.0 起许可证为 GPLv3+；2127.0 会清空着色器缓存，首次运行需预热。
 
 ## 构建与打包
 
@@ -26,11 +26,11 @@ scripts/make-azahar-qt-bundle.sh repack   # 库已取好，只重新算闭包并
 
 - 文件：`out/azahar-qt-arm64-2127.1`
 - 大小：37 MB，AArch64 PIE，GCC 14.2 + LTO（`-flto=auto -fno-fat-lto-objects`）
-- SHA256：`52ef2d317cf601deb736a11f2833e6c4964f041e5ba40e9c4328be77570dfc66`
+- SHA256：`e823ab0867c2c7cb6e1bfd07018e1d8bdbd9305abcc1ea438f63418b567efc12`
 - GLIBC 上限：2.38（设备为 2.41）
 - NEEDED：Qt6 Widgets/Multimedia/Gui/DBus/Concurrent/Core、libm、libmvec、libc、ld-linux
 
-运行包约 58 MB，解压约 150 MB，包含 108 个库和 12 个 Qt 插件。运行包 SHA256 为 `fd8dbf59644a826426febaa5647d515aa44896e9dee425147bf29d47dce2b38a`。库以 SONAME 放在 `libs/`，由启动器设置 `LD_LIBRARY_PATH`；哈希同时记录在 `out/azahar-qt-bundle-2127.1.txt`。
+运行包约 58 MB，解压约 151 MB，包含 108 个库和 12 个 Qt 插件。运行包 SHA256 为 `192d0d9263f5832be7f2304261e27654cb8e3a419a6d38b7a826a342858f0631`。库以 SONAME 放在 `libs/`，由启动器设置 `LD_LIBRARY_PATH`；哈希同时记录在 `out/azahar-qt-bundle-2127.1.txt`。
 
 不带入运行包的库：
 
@@ -91,7 +91,7 @@ Vulkan 下 OSD 只有首次打开能上屏是 Qt 6.8 Wayland 的问题：全屏 
 
 ## 游戏内 OSD
 
-OSD 是 `GRenderWindow` 上的透明原生子表面（`WA_NativeWindow` + `WA_DontCreateNativeAncestors`），通过 `QPainter` 绘制。`GRenderWindow` 内部的原生 `OpenGLRenderWidget` 会遮挡普通同级 QWidget，首次绘制后不再产生 `paintEvent`（表现为选择已变化但高亮不动）；成为原生 Wayland 子表面后可稳定叠在 GL 画面上方。状态变化只调用 `repaint()`，不重建表面，因此游戏画面不会闪。菜单输入直读内核 evdev：按名称定位 `rk3562-joystick`（当前为 `/dev/input/event4`），独立线程以非阻塞 `read` 直接解析事件，原子量缓存按键、摇杆和按下计数；16 ms 定时器轮询时把尚未处理的按下计数补放（最多 8 次），避免主线程绘制阻塞期间丢键。这样菜单不经过 SDL，也不消费核心手柄事件；打开时只暂停帧推进，不停止 `EmuThread`。游戏本身输入仍走 SDL。
+OSD 是 `GRenderWindow` 上的透明原生子表面（`WA_NativeWindow` + `WA_DontCreateNativeAncestors`），通过 `QPainter` 绘制。`GRenderWindow` 内部的原生 `OpenGLRenderWidget` 会遮挡普通同级 QWidget，首次绘制后不再产生 `paintEvent`（表现为选择已变化但高亮不动）；成为原生 Wayland 子表面后可稳定叠在 GL 画面上方。状态变化只调用 `repaint()`，不重建表面，因此游戏画面不会闪。菜单输入直读内核 evdev：按名称定位 `rk3562-joystick`（当前为 `/dev/input/event3`），独立线程以非阻塞 `read` 直接解析事件，原子量缓存按键、摇杆和按下计数；16 ms 定时器轮询时把尚未处理的按下计数补放（最多 8 次），避免主线程绘制阻塞期间丢键。这样菜单不经过 SDL，也不消费核心手柄事件。**2126.2 打开菜单时暂停 frame limiter；2127.1 改为不暂停帧推进**（避免 Mali 在 resume 时崩溃），打开期间用 `EVIOCGRAB` 独占手柄，关闭/退出时释放，游戏画面在菜单后继续运行；游戏本身输入仍走 SDL。
 
 改用 evdev 的原因：SDL 手柄轮询会偶发停摆（实测停过约 7 分钟），导致 Select 第一次能弹菜单、之后弹不出；而内核 evdev 始终正常投递按键。直读 evdev 让菜单按键不受 SDL 停摆影响。键码映射：Select=BTN_SELECT(314)、Start=BTN_START(315)、A=BTN_EAST(305)、B=BTN_SOUTH(304)、X=BTN_NORTH(307)、Y=BTN_WEST(308)、L1=BTN_TL(310)、R1=BTN_TR(311)、方向键=BTN_DPAD_*(544–547)，摇杆=ABS_X/ABS_Y。注意本设备物理 A/B 与标准手柄相反，与启动器 SDL 映射 `a:b1,b:b0` 一致。
 
@@ -228,6 +228,7 @@ dArkOS4RK3562 的 `rootfs/usr/local/bin/azahar.sh` 是唯一的 ES 入口，支�
 - OSD Exit 确认已自动验证：Azahar 进程结束，transient session 变为 inactive，ES 恢复 active。
 - ES XML 校验通过并已重启加载；活动配置及三个 SD 卡模板都保留 `azahar-qt`。使用新的 `azahar.sh azahar-qt <ROM>` 入口实机启动 LTO 正式二进制成功：解密后进入 `/opt/azahar/run.sh`，Weston + malisx2 Vulkan 初始化 DSP/存档，约 30 秒无崩溃；停止会话后 ES、killer_daemon、ogage 和 ALSA 恢复。核心分支仍走原 `azahar.sh` 的 RetroArch + malisx2/Vulkan 逻辑。
 - **2127.1 实机验证（2026-12-07，NGP45HT）**：`/opt/azahar/azahar-qt` SHA256 `52ef2d31…`；经 `/usr/local/bin/azahar.sh azahar-qt` 启动《马里奥赛车7 汉化版》，内部日志版本 `b354888`（2127.1），OpenGL ES 3.2 / Mali-G52，标题 ID `000400000008B400`，DSP 初始化、ALSA PCM `RUNNING`；进程约 700 MB RSS、75–85% CPU，连续运行约 95 秒稳定。实体 Select+Start 由 `killer_daemon` 正常终止（systemd 状态 137），ES、killer_daemon、ogage、`SPK` 全部恢复；无 OOM、无段错误。着色器缓存按上游 2127.0 说明被判定为旧版本并重建。部署时保留了设备较新的 `/opt/azahar/run.sh`（12-03，12595 字节）和独立的 `/opt/azahar-rf`（azahar-rf experimental 9399f27），未改动。
+- **OSD 关闭闪退修复（2026-12-07）**：2127.1 打开再关闭 OSD 稳定复现 SIGSEGV（systemd 139），core 崩溃线程在 `libmali-bifrost-g52-g29p1.so`（`ldr w0,[x23,#68]`，邻近 `cmpbe_blend_shadergen_generate_shader`）。调试版去掉 pause/resume 后连续 3 次开关 OSD 存活；修复版 2127.1 不再 emit pause/resume，菜单叠加运行中的游戏，`EVIOCGRAB` 独占手柄。生产二进制 SHA `e823ab08…`、运行包 SHA `192d0d92…` 已部署，run.sh 保留 12-03 版。
 
 仍需人工或后续测试确认：
 

@@ -12,7 +12,7 @@ Azahar（Nintendo 3DS）在 dArkOS / RK3562 上的移植记录与构建脚本。
 | 路线 | 形态 | 现状 |
 |---|---|---|
 | A. libretro 核心 | RetroArch 加载 `azahar_libretro.so` | 能编、能加载、Vulkan 正常，运行约 1.3 s 后 SIGSEGV（按用户选择暂缓） |
-| B. 独立 Qt 前端 | `azahar-qt` + Wayland/Weston | **2026-12-07 升级到 Azahar 2127.1，NGP45HT 实机通过**：Mario Kart 7 经 ES 入口进入游戏，OpenGL ES 3.2 / Mali-G52，ALSA PCM `RUNNING`，实体 Select+Start 退出后 ES、音频恢复；AISLPC AIS 上 2126.2 已完成 OSD、布局编辑器、自定义背景和流式存档验证。游戏内 OSD 可反复开关，L1/R1 翻页，支持简体中文 / English 即时切换（系统页，持久化到 `osd.ini`），存档/读档、设置和每游戏覆盖可用；Video 页可在 Vulkan/OpenGL 间切换图形接口（写全局配置，重启游戏生效），Vulkan 经 `/opt/vita3k/wsi` 隐式 WSI 层实机验证，并可在 libmali/malisx2 两种 Vulkan 驱动间切换（malisx2 需预装，默认 libmali）；Video 页可视化自定义布局编辑器可拖动/缩放双屏并保存全局布局，画布超出 1024×768 时自动等比缩放居中、双屏完整显示；可为布局黑边选择自定义背景图片，保存在 `backgrounds/` 目录并在游戏画面下方居中裁剪绘制；Video 页「显示帧率」开启后，菜单关闭时右上角显示实时 FPS 角标（写 `osd.ini` 的 `[ui] show_fps`，重启保持）；OSD 退出后恢复 ES；ES 的 3DS 系统可选择 `azahar-qt`（见 [docs/qt-frontend.md](docs/qt-frontend.md)） |
+| B. 独立 Qt 前端 | `azahar-qt` + Wayland/Weston | **2026-12-07 升级到 Azahar 2127.1，NGP45HT 实机通过**：Mario Kart 7 经 ES 入口进入游戏，OpenGL ES 3.2 / Mali-G52，ALSA PCM `RUNNING`，实体 Select+Start 退出后 ES、音频恢复；AISLPC AIS 上 2126.2 已完成 OSD、布局编辑器、自定义背景和流式存档验证。2127.1 的 OSD 关闭闪退已用“菜单不暂停帧推进 + 菜单期间独占手柄”修复（Mali 驱动在 pause/resume 时崩溃）；2126.2 性能构建仍保留暂停行为。游戏内 OSD 可反复开关，L1/R1 翻页，支持简体中文 / English 即时切换（系统页，持久化到 `osd.ini`），存档/读档、设置和每游戏覆盖可用；Video 页可在 Vulkan/OpenGL 间切换图形接口（写全局配置，重启游戏生效），Vulkan 经 `/opt/vita3k/wsi` 隐式 WSI 层实机验证，并可在 libmali/malisx2 两种 Vulkan 驱动间切换（malisx2 需预装，默认 libmali）；Video 页可视化自定义布局编辑器可拖动/缩放双屏并保存全局布局，画布超出 1024×768 时自动等比缩放居中、双屏完整显示；可为布局黑边选择自定义背景图片，保存在 `backgrounds/` 目录并在游戏画面下方居中裁剪绘制；Video 页「显示帧率」开启后，菜单关闭时右上角显示实时 FPS 角标（写 `osd.ini` 的 `[ui] show_fps`，重启保持）；OSD 退出后恢复 ES；ES 的 3DS 系统可选择 `azahar-qt`（见 [docs/qt-frontend.md](docs/qt-frontend.md)） |
 
 已验证可用、与核心无关的部分：
 
@@ -63,7 +63,7 @@ Qt 独立端关键参数（2026-11-27 起启用 LTO，2026-12-07 升级 2127.1�
 -static-libstdc++ -static-libgcc
 ```
 
-源码树默认取 `~/darkos-build/src/azahar-2127.1`（`AZAHAR_TAG` / `AZAHAR_SRC` 可覆盖），chroot 内对应 `build-src/azahar-2127.1`。产物在 `~/darkos-build/out/`：`azahar-qt-arm64-2127.1` 和 `azahar-qt-bundle-2127.1.tar.zst`。LTO 正式二进制 SHA256 为 `52ef2d317cf601deb736a11f2833e6c4964f041e5ba40e9c4328be77570dfc66`，运行包 SHA256 为 `fd8dbf59644a826426febaa5647d515aa44896e9dee425147bf29d47dce2b38a`。部署与 EmulationStation 配置见 [docs/qt-frontend.md](docs/qt-frontend.md)。
+源码树默认取 `~/darkos-build/src/azahar-2127.1`（`AZAHAR_TAG` / `AZAHAR_SRC` 可覆盖），chroot 内对应 `build-src/azahar-2127.1`。产物在 `~/darkos-build/out/`：`azahar-qt-arm64-2127.1` 和 `azahar-qt-bundle-2127.1.tar.zst`。LTO 正式二进制 SHA256 为 `e823ab0867c2c7cb6e1bfd07018e1d8bdbd9305abcc1ea438f63418b567efc12`，运行包 SHA256 为 `192d0d9263f5832be7f2304261e27654cb8e3a419a6d38b7a826a342858f0631`。部署与 EmulationStation 配置见 [docs/qt-frontend.md](docs/qt-frontend.md)。
 
 2126.2 的 31 个核心/渲染性能补丁（`patches/core/`，000–034）保留为独立构建模式；2127.1 默认不套用（补丁基于 2126.2，dynarmic/video_core 已变化）。需要原性能构建时，在干净的 2126.2 源码树上运行：
 
@@ -96,7 +96,7 @@ bash scripts/build-azahar-libretro.sh
 
 - 2026-11-29 上游发布 2127.1（2127 分支的稳定性/性能修复版）；2126.2 → 2127.1 共 176 个提交、1441 个文件，2127.0 会清空已有着色器缓存，首次运行需重新预热
 - 2127.0 起上游许可证改为 **GPLv3+**；本仓库的 2127.1 补丁和构建按 GPLv3+ 分发。`src/citra_qt/osd_overlay.*` 已同步到 GPLv3+ 头
-- 官方 aarch64 包不能用：ARMv8.1/LSE 指令在 A53 上 SIGILL
+- 2127.1 在 NGP45HT 上关闭 OSD 时曾触发 libmali SIGSEGV（frame limiter pause/resume 路径）；修复版 2127.1 的 OSD 菜单不暂停帧推进，菜单期间用 `EVIOCGRAB` 独占手柄，关闭/退出时释放。2126.2 性能构建不受影响，仍保留菜单暂停。官方 aarch64 包不能用：ARMv8.1/LSE 指令在 A53 上 SIGILL
 - 核心沿用 clang + PGO；LTO 在 PGO 之上没有额外收益且需要 lld，因此核心保持 `ENABLE_LTO=OFF`；Qt 独立端单独启用 GCC LTO
 - `ENABLE_OPENGL=ON` + `-DUSING_GLES`，否则 RetroArch 的 gl 驱动起不来
 - 存档走 zstd 流式（patch 012），加载不预问尺寸（RetroArch patch 0024），否则每次读档先序列化整个 292 MB 状态
