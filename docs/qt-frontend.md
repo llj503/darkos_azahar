@@ -2,7 +2,7 @@
 
 Azahar 自带的 Qt 前端（`azahar-qt`），不经过 RetroArch。交叉编译在 x86_64 Debian/Ubuntu 上完成，不需要 root。
 
-**状态（2026-12-07）**：主线 Qt 前端已从 2126.2 升级到 **Azahar 2127.1**（上游 tag `b354888`），并在 NGP45HT（4.3 英寸 1024×768，RK3562 / Debian 13 / glibc 2.41 / Mali G52）经 ES 入口实机进入《马里奥赛车7 汉化版》：OpenGL ES 3.2、DSP 初始化、ALSA PCM `RUNNING`，实体 Select+Start 退出后 ES、killer_daemon、ogage 和音频恢复。2126.2 上的 OSD（简体中文 / English）、自定义布局编辑器、自定义背景和低内存流式存档功能沿用原有实现；2127.1 补丁编译通过。**2127.1 的 OSD 关闭 SIGSEGV 已定位并修复**：2127.1 的 frame limiter pause/resume 会让 Mali 驱动崩溃；修复版菜单不暂停帧推进，菜单期间 `EVIOCGRAB` 独占手柄，关闭时保留表面并释放手柄。上游 2127.0 起许可证为 GPLv3+；2127.0 会清空着色器缓存，首次运行需预热。
+**状态（2026-12-07）**：主线 Qt 前端已从 2126.2 升级到 **Azahar 2127.1**（上游 tag `b354888`），并在 NGP45HT（4.3 英寸 1024×768，RK3562 / Debian 13 / glibc 2.41 / Mali G52）经 ES 入口实机进入《马里奥赛车7 汉化版》：OpenGL ES 3.2、DSP 初始化、ALSA PCM `RUNNING`，实体 Select+Start 退出后 ES、killer_daemon、ogage 和音频恢复。2126.2 上的 OSD（简体中文 / English）、自定义布局编辑器、自定义背景和低内存流式存档功能沿用原有实现；2127.1 补丁编译通过。**2127.1 的 OSD 关闭 SIGSEGV 已定位并修复**：2127.1 的 frame limiter pause/resume 会让 Mali 驱动崩溃；修复版菜单不暂停帧推进，菜单期间 `EVIOCGRAB` 独占手柄，关闭时保留表面并释放手柄。**2127.1 的 Vulkan 路径在 NGP45HT/Mali-G52 上暂不稳定**：Mario Kart 7 清空 Vulkan 缓存后重建管线仍 SIGSEGV，已将该游戏切回全局 OpenGL；需要 Vulkan 性能时回滚 2126.2 性能版。上游 2127.0 起许可证为 GPLv3+；2127.0 会清空着色器缓存，首次运行需预热。
 
 ## 构建与打包
 

@@ -96,7 +96,8 @@ bash scripts/build-azahar-libretro.sh
 
 - 2026-11-29 上游发布 2127.1（2127 分支的稳定性/性能修复版）；2126.2 → 2127.1 共 176 个提交、1441 个文件，2127.0 会清空已有着色器缓存，首次运行需重新预热
 - 2127.0 起上游许可证改为 **GPLv3+**；本仓库的 2127.1 补丁和构建按 GPLv3+ 分发。`src/citra_qt/osd_overlay.*` 已同步到 GPLv3+ 头
-- 2127.1 在 NGP45HT 上关闭 OSD 时曾触发 libmali SIGSEGV（frame limiter pause/resume 路径）；修复版 2127.1 的 OSD 菜单不暂停帧推进，菜单期间用 `EVIOCGRAB` 独占手柄，关闭/退出时释放。2126.2 性能构建不受影响，仍保留菜单暂停。官方 aarch64 包不能用：ARMv8.1/LSE 指令在 A53 上 SIGILL
+- 2127.1 在 NGP45HT 上关闭 OSD 时曾触发 libmali SIGSEGV（frame limiter pause/resume 路径）；修复版 2127.1 的 OSD 菜单不暂停帧推进，菜单期间用 `EVIOCGRAB` 独占手柄，关闭/退出时释放。2126.2 性能构建不受影响，仍保留菜单暂停。
+- 2127.1 的 Vulkan 路径在 NGP45HT/Mali-G52 上暂不稳定：Mario Kart 7 清空 Vulkan 缓存后重建管线仍 SIGSEGV；该游戏已改为使用全局 OpenGL。需要 Vulkan 性能时回滚 2126.2 性能版备份。官方 aarch64 包不能用：ARMv8.1/LSE 指令在 A53 上 SIGILL
 - 核心沿用 clang + PGO；LTO 在 PGO 之上没有额外收益且需要 lld，因此核心保持 `ENABLE_LTO=OFF`；Qt 独立端单独启用 GCC LTO
 - `ENABLE_OPENGL=ON` + `-DUSING_GLES`，否则 RetroArch 的 gl 驱动起不来
 - 存档走 zstd 流式（patch 012），加载不预问尺寸（RetroArch patch 0024），否则每次读档先序列化整个 292 MB 状态

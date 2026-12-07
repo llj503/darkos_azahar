@@ -50,6 +50,8 @@
 
 > **OSD 关闭闪退修复（2026-12-07）**：2127.1 上打开菜单再关闭时，恢复 frame limiter 会让 Mali 驱动 SIGSEGV（systemd 139，core 落在 `libmali-bifrost-g52-g29p1.so` 的 shader/blend 生成区域，PC 每次相同）。2126.2 同一 OSD 代码没有这个问题。修复版 2127.1 **不再 emit `pauseRequested`/`resumeRequested`**：菜单叠加在继续运行的游戏上，打开菜单时用 `EVIOCGRAB` 独占手柄，关闭/退出时释放；OSD 表面保留，不再在关闭时 hide。调试版连续 3 次开关 OSD 稳定，生产二进制 `e823ab08…` 已部署；2126.2 性能构建仍保留暂停行为。
 
+> **Vulkan 现状（2026-12-07，NGP45HT/Mali-G52）**：Mario Kart 7 的每游戏 Vulkan（`graphics_api=2`）在清空 `shaders/vulkan` 后重建管线仍 SIGSEGV（清除缓存/Continue 无效）；2127.1 的 Vulkan 路径在这台 Mali 上暂不稳定。已把该游戏每游戏覆盖改为 `graphics_api\use_global=true`（全局 OpenGL），OpenGL 加载现有缓存后 50 秒以上稳定；Vulkan 缓存备份在 `/home/ark/azahar-vulkan-cache-20261207*`。需要 Vulkan 性能时回滚 2126.2 性能版备份。
+
 关键实现：
 
 - `device/azahar-qt.sh` 通过 transient systemd service 停 ES、起 `/opt/vita3k/weston`，再以 `ark` 运行 Azahar。
