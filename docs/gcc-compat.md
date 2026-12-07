@@ -1,5 +1,7 @@
 # 用 gcc 15 编 Azahar 2126.2 的三处改动
 
+> 2026-12-07：Qt 前端升级到 2127.1 后，用 trixie 的 aarch64 gcc 14.2 交叉编译未需要下文的改动；本节保留给 2126.2 libretro 核心/PGO 路线和 2126.2 性能构建模式（`AZAHAR_CORE_PATCHES=1`，由 `scripts/fix-gcc-compat.py` 自动完成）参考。
+
 上游按 clang 编写，C++20 的指定初始化器与三元运算符在 gcc 下有更严格的检查。三处均为等价改写，不改行为。
 
 ## 1. `src/video_core/pica/pica_core.cpp` — 三元运算符类型不一致

@@ -1,6 +1,6 @@
-# 移植现状（2026-11-27）
+# 移植现状（2026-12-07）
 
-设备：AISLPC AIS，4.3 英寸 1024×768，RK3562，Debian 13 trixie，glibc 2.41，Mali G52（libmali）。设备已通过 SSH 实机测试；固定 Azahar 版本 2126.2。`/home/ark/.config/.DEVICE` 仍保留旧的 `RG52MINI` 值，设备树型号为 `AISLPC AIS`。
+设备：主线 Qt 前端已在 **NGP45HT**（4.3 英寸 1024×768，RK3562，Debian 13 trixie，glibc 2.41，Mali G52）实机验证；早期功能验证在 AISLPC AIS 上完成。Qt 前端固定 **Azahar 2127.1**（2026-12-07 从 2126.2 升级），libretro 核心仍为 2126.2、暂缓。`/home/ark/.config/.DEVICE` 仍保留旧的 `RG52MINI` 值，设备树型号为 `NGP45HT`。
 
 ## A. libretro 核心（暂缓）
 
@@ -24,14 +24,15 @@
 
 | 项 | 结果 |
 |---|---|
-| 交叉编译 | trixie chroot，aarch64 gcc 14.2 + arm64 Qt 6.8.2 + LTO（`-flto=auto`），成功 |
-| 产物 | `azahar-qt`，36 MB PIE，GLIBC 上限 2.38 |
-| SHA256 | `d32558c016b6636e036592c710f4df5df07bc812813b6e2d6f945970ce32911b` |
-| 运行包 | `azahar-qt-bundle-2126.2.tar.zst`，58 MB（解压 149 MB），108 个库、12 个 Qt 插件 |
-| 运行包 SHA256 | `a6145ae77f092c8ae7594ae7421625c6bcb32b5190dcda9e6a52009372bbbcfb` |
+| 版本 | Azahar 2127.1（tag `b354888`），2026-12-07 从 2126.2 升级 |
+| 交叉编译 | trixie chroot，aarch64 gcc 14.2 + arm64 Qt 6.8.2 + LTO（`-flto=auto`），`ENABLE_FFMPEG=OFF`，成功 |
+| 产物 | `azahar-qt`，37 MB PIE，GLIBC 上限 2.38 |
+| SHA256 | `52ef2d317cf601deb736a11f2833e6c4964f041e5ba40e9c4328be77570dfc66` |
+| 运行包 | `azahar-qt-bundle-2127.1.tar.zst`，58 MB（解压 150 MB），108 个库、12 个 Qt 插件 |
+| 运行包 SHA256 | `fd8dbf59644a826426febaa5647d515aa44896e9dee425147bf29d47dce2b38a` |
 | qemu 验证 | glibc 2.41 下 `ldd` 零缺项；三个平台插件可加载 |
-| 设备启动 | LTO 二进制经 `azahar.sh azahar-qt` 成功进入《新超级马里奥兄弟2 黄金版 汉化版》，停止会话后 ES/音频恢复 |
-| 显示 | AISLPC AIS 4.3 英寸 1024×768，Wayland + Weston kiosk |
+| 设备启动 | 经 `azahar.sh azahar-qt` 启动《马里奥赛车7 汉化版》，内部日志版本 `b354888`，OpenGL ES 3.2 / Mali-G52，DSP/存档初始化；约 95 秒后实体 Select+Start 退出，ES/音频恢复 |
+| 显示 | NGP45HT 4.3 英寸 1024×768，Wayland + Weston kiosk |
 | 渲染 | OpenGL ES 3.2，ARM / Mali-G52；Vulkan（libmali / malisx2 ICD）可选 |
 | 图形接口 | OSD 视频页「图形接口」可切 OpenGL / Vulkan（全局配置，重启游戏生效）；Vulkan 经 `/opt/vita3k/wsi` 隐式 WSI 层实机进游戏，OSD 反复开关、翻页正常；另有「Vulkan 驱动」可在 libmali / malisx2 间切换，malisx2 0.6.1 实机跑通进游戏与 OSD 操作；默认 OpenGL + libmali |
 | 声音 | ALSA PCM `RUNNING`，`Playback Path=SPK` |
@@ -44,6 +45,8 @@
 | 旧退出 | Select+Start 成功终止 Azahar |
 | 恢复 | ES、killer_daemon、ogage 均 `active`；Weston/Azahar 无遗留；音频仍为 `SPK` |
 | ES 配置 | 已安装 `/usr/local/bin/azahar.sh`，活动配置及 `.sd1/.sd2/.dual` 三个模板均保留 retroarch/azahar 并新增 azahar-qt；核心与 Qt 两条分支都复用原解密包装 |
+
+> **2127.1 升级说明（2026-12-07）**：上游 2126.2 → 2127.1 共 176 个提交、1441 个文件；2127.0 是大版本（FastInterp、ROM Bundle `.bcxi/.bcci/.bcia`、实验性 MSAA、免费相机、延迟优化），并把许可证改为 **GPLv3+**；2127.1 修复了 surface recycling 性能回退、Vulkan Skip Duplicate Frames、Anime4K Vulkan 和触屏幻影输入等问题。2127.0 会清空旧着色器缓存，首次运行需要重新预热。本项目的三个 Qt 补丁已按 2127.1 重生成到 `patches/qt/2127.1/`，2126.2 原补丁保留在 `patches/qt/2126.2/`，三方合并只有 `citra_qt.h` 的 `<set>`/`<string>` include 冲突；关闭了 2127.1 默认开启的 `ENABLE_FFMPEG`（设备不用影片播放）。本次实机覆盖启动、OpenGL 渲染、DSP/音频和实体退出键；OSD、布局编辑器、背景、流式存档沿用 2126.2 的实机结果，2127.1 尚未逐项复测。**2126.2 的 31 个核心/渲染性能补丁仍保留在 `patches/core/`，但基于 2126.2，无法直接套到 2127.1（000 在 dynarmic 上即失败），所以 2127.1 默认路径不启用性能栈；需要原性能构建时用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`（建议干净源码树）。** NGP45HT 上另有独立的 `/opt/azahar-rf`（azahar-rf experimental `9399f27`），本次未改动。
 
 关键实现：
 
@@ -65,7 +68,7 @@
 - 每游戏设置为 `config/azahar-emu/custom/<TitleID>.ini`；启用时不写全局配置。
 - `src/core/savestate.cpp` 和 `src/common/zstd_compression.*` 改为流式序列化、Zstandard 压缩/解压和原子替换，解决 RK3562 存档 OOM。
 - 完整 evemu 能力记录包含标准手柄键码和 Trigger Happy 键码；D-pad raw index 已从旧的 13–16 修正为 26–29。ABXY 保持设备约定的 A=Linux 305、B=Linux 304。
-- 构建脚本自动应用 `azahar-qt-wayland-gles.patch`、`azahar-qt-streaming-savestate.patch` 和 `azahar-qt-osd.patch`。
+- 构建脚本按版本选择补丁：2127.1 默认打 `patches/qt/2127.1/` 的 wayland-gles、流式存档、OSD；2126.2 性能模式（`AZAHAR_CORE_PATCHES=1`）先打 `patches/core/` 的 31 个补丁，再打 `patches/qt/2126.2/` 的 wayland/OSD/Mii，并跑 `scripts/fix-gcc-compat.py`。源码树默认 `~/darkos-build/src/azahar-2127.1`，构建固定 `ENABLE_FFMPEG=OFF`。
 - 临时 SDL 识别日志、SDL pump 心跳诊断、自动读档诊断代码和虚拟手柄均已移除；OSD 的逐键日志、心跳、绘制日志和 2 秒 fd 重开也已移除。设备 `instant_debug_log` 已恢复 false，`run.sh` 为仓库干净启动器。
 
 剩余项：
@@ -110,7 +113,9 @@
 - **背景图片验证读到全零像素**：在 `RenderToMailbox` 里用 `glReadPixels` 回读时只绑定了 draw framebuffer，读到的是默认帧缓冲。临时把 `state.draw.read_framebuffer` 指向 mailbox 纹理后，四角像素与测试图一致；该诊断代码已移除。
 - **OSD「帧率上限」把百分比误标为 FPS**：`frame_limit` 是原生速度百分比（`sleep_scale = frame_limit / 100`），旧选项却写成 30/60/100/120/144/200 FPS。选「30 FPS」实际把游戏限到 30% 速度，60 FPS 游戏只剩 18 FPS，被误判为设备性能不足。改为「模拟速度」的 25% / 50% / 100%（原生）/ 不限速。
 
-## D. Qt 前端 + 性能补丁（2026-11-28）
+## D. Qt 前端 + 性能补丁（2026-11-28，2126.2）
+
+> 本节描述 2126.2 的 31 个核心/渲染性能补丁栈。2127.1 主线默认不启用这套补丁（不兼容）；需要性能栈时用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1` 在干净 2126.2 源码树上构建。
 
 裸 2126.2 的 Qt 前端只有 24-30 fps 的手感，和 RA + 核心差距明显。原因是两边不是同一份代码：
 核心版的 31 个补丁全在 `src/video_core/` 和 `src/core/`，与前端无关。
@@ -119,9 +124,9 @@
 
 ```
 patches/core/azahar-patch-000 … 034   31 个，000 是 128 文件的基座，必须最先
-patches/azahar-qt-wayland-gles.patch
-patches/azahar-qt-osd.patch
-patches/azahar-qt-mii-no-applets.patch
+patches/qt/2126.2/azahar-qt-wayland-gles.patch
+patches/qt/2126.2/azahar-qt-osd.patch
+patches/qt/2126.2/azahar-qt-mii-no-applets.patch
 scripts/fix-gcc-compat.py              gcc 比 clang 严格的三处等价改写
 ```
 

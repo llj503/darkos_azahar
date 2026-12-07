@@ -2,7 +2,7 @@
 
 Azahar 自带的 Qt 前端（`azahar-qt`），不经过 RetroArch。交叉编译在 x86_64 Debian/Ubuntu 上完成，不需要 root。
 
-**状态（2026-11-27）**：固定版本 2126.2 的 Qt 前端、游戏内 OSD（简体中文 / English）、可视化自定义布局编辑器、自定义背景图片和低内存流式存档已在 AISLPC AIS（4.3 英寸 1024×768，RK3562 / Debian 13 / glibc 2.41 / Mali G52）上运行。测试 ROM 为《新超级马里奥兄弟2 黄金版 汉化版》：标题菜单可进入关卡，ALSA PCM 为 `RUNNING`；槽位 1 保存和读档均已实机通过。OSD 可反复开关、方向高亮跟手、L1/R1 切页且游戏画面不闪；布局编辑器可拖动/缩放双屏矩形并保存为全局布局，画布超出窗口时由渲染器等比缩放居中、不会裁切；实体按键手感仍待人工确认。
+**状态（2026-12-07）**：主线 Qt 前端已从 2126.2 升级到 **Azahar 2127.1**（上游 tag `b354888`），并在 NGP45HT（4.3 英寸 1024×768，RK3562 / Debian 13 / glibc 2.41 / Mali G52）经 ES 入口实机进入《马里奥赛车7 汉化版》：OpenGL ES 3.2、DSP 初始化、ALSA PCM `RUNNING`，实体 Select+Start 退出后 ES、killer_daemon、ogage 和音频恢复。2126.2 上的 OSD（简体中文 / English）、自定义布局编辑器、自定义背景和低内存流式存档功能沿用原有实现；2127.1 补丁编译通过，本次实机重点是启动/渲染/退出，OSD 各页未逐项复测。上游 2127.0 起许可证为 GPLv3+；2127.0 会清空着色器缓存，首次运行需预热。
 
 ## 构建与打包
 
@@ -16,19 +16,21 @@ scripts/make-azahar-qt-bundle.sh repack   # 库已取好，只重新算闭包并
 两棵树都在 `~/darkos-build/`（可用 `DARKOS_BUILD` 修改）：
 
 - `ns-chroot.sh`：免 root 的 trixie chroot，chown 走 subuid，`/proc` 和 `/dev` 在命名空间内绑定。
-- `build-azahar-qt.sh`：用 trixie 的 aarch64 gcc 14.2 和 arm64 Qt 6.8.2 构建。chroot 内源码位于 `trixie-amd64/build-src/azahar`，`resume` 不会重新同步宿主机源码树。
-- 构建脚本自动应用 Wayland/GLES、流式存档和 OSD 三个补丁。
+- `build-azahar-qt.sh`：用 trixie 的 aarch64 gcc 14.2 和 arm64 Qt 6.8.2 构建。chroot 内源码位于 `trixie-amd64/build-src/azahar-2127.1`，`resume` 不会重新同步宿主机源码树。
+- 构建脚本自动应用 Wayland/GLES、流式存档和 OSD 三个补丁；2127.1 版补丁位于 `patches/qt/2127.1/`（2126.2 原补丁保留在 `patches/qt/2126.2/`），只在 `citra_qt.h` 有一个 include 冲突（`<set>` 与 `<string>` 都保留）。
+- 2127.1 新增的 `ENABLE_FFMPEG` 默认开启系统 FFmpeg；设备不使用影片播放，构建固定 `-DENABLE_FFMPEG=OFF`，避免把整套编解码库拉进运行包。
+- 2126.2 的 31 个核心/渲染性能补丁仍在 `patches/core/`，与 2127.1 不兼容（000 在 2127.1 的 dynarmic 上失败）；默认 2127.1 不套用。需要原性能构建时，在干净 2126.2 源码树上用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`，脚本会追加 Mii/applet 和 `scripts/fix-gcc-compat.py`，并跳过与核心 012 重复的 streaming-savestate 补丁。
 - `make-azahar-qt-bundle.sh`：从二进制和 Qt 插件计算 NEEDED 闭包；有解析不到的库时直接失败，不生成缺库包。
 
-正式二进制：
+正式二进制（2127.1）：
 
-- 文件：`out/azahar-qt-arm64-2126.2`
-- 大小：36 MB，AArch64 PIE，GCC 14.2 + LTO（`-flto=auto -fno-fat-lto-objects`）
-- SHA256：`d32558c016b6636e036592c710f4df5df07bc812813b6e2d6f945970ce32911b`
+- 文件：`out/azahar-qt-arm64-2127.1`
+- 大小：37 MB，AArch64 PIE，GCC 14.2 + LTO（`-flto=auto -fno-fat-lto-objects`）
+- SHA256：`52ef2d317cf601deb736a11f2833e6c4964f041e5ba40e9c4328be77570dfc66`
 - GLIBC 上限：2.38（设备为 2.41）
 - NEEDED：Qt6 Widgets/Multimedia/Gui/DBus/Concurrent/Core、libm、libmvec、libc、ld-linux
 
-运行包约 58 MB，解压约 149 MB，包含 108 个库和 12 个 Qt 插件。运行包 SHA256 为 `a6145ae77f092c8ae7594ae7421625c6bcb32b5190dcda9e6a52009372bbbcfb`。库以 SONAME 放在 `libs/`，由启动器设置 `LD_LIBRARY_PATH`；哈希同时记录在 `out/azahar-qt-bundle-2126.2.txt`。
+运行包约 58 MB，解压约 150 MB，包含 108 个库和 12 个 Qt 插件。运行包 SHA256 为 `fd8dbf59644a826426febaa5647d515aa44896e9dee425147bf29d47dce2b38a`。库以 SONAME 放在 `libs/`，由启动器设置 `LD_LIBRARY_PATH`；哈希同时记录在 `out/azahar-qt-bundle-2127.1.txt`。
 
 不带入运行包的库：
 
@@ -40,7 +42,7 @@ scripts/make-azahar-qt-bundle.sh repack   # 库已取好，只重新算闭包并
 ## 部署
 
 ```sh
-sudo tar -xf azahar-qt-bundle-2126.2.tar.zst -C /opt   # 得到 /opt/azahar/
+sudo tar -xf azahar-qt-bundle-2127.1.tar.zst -C /opt   # 得到 /opt/azahar/
 # ES 入口在 dArkOS4RK3562 的 rootfs/usr/local/bin/azahar.sh
 sudo install -m 755 <dArkOS4RK3562>/rootfs/usr/local/bin/azahar.sh /usr/local/bin/azahar.sh
 ```
@@ -225,6 +227,7 @@ dArkOS4RK3562 的 `rootfs/usr/local/bin/azahar.sh` 是唯一的 ES 入口，支�
 - 旧 Select+Start 退出可恢复 ES、killer_daemon、ogage 和音频路径。
 - OSD Exit 确认已自动验证：Azahar 进程结束，transient session 变为 inactive，ES 恢复 active。
 - ES XML 校验通过并已重启加载；活动配置及三个 SD 卡模板都保留 `azahar-qt`。使用新的 `azahar.sh azahar-qt <ROM>` 入口实机启动 LTO 正式二进制成功：解密后进入 `/opt/azahar/run.sh`，Weston + malisx2 Vulkan 初始化 DSP/存档，约 30 秒无崩溃；停止会话后 ES、killer_daemon、ogage 和 ALSA 恢复。核心分支仍走原 `azahar.sh` 的 RetroArch + malisx2/Vulkan 逻辑。
+- **2127.1 实机验证（2026-12-07，NGP45HT）**：`/opt/azahar/azahar-qt` SHA256 `52ef2d31…`；经 `/usr/local/bin/azahar.sh azahar-qt` 启动《马里奥赛车7 汉化版》，内部日志版本 `b354888`（2127.1），OpenGL ES 3.2 / Mali-G52，标题 ID `000400000008B400`，DSP 初始化、ALSA PCM `RUNNING`；进程约 700 MB RSS、75–85% CPU，连续运行约 95 秒稳定。实体 Select+Start 由 `killer_daemon` 正常终止（systemd 状态 137），ES、killer_daemon、ogage、`SPK` 全部恢复；无 OOM、无段错误。着色器缓存按上游 2127.0 说明被判定为旧版本并重建。部署时保留了设备较新的 `/opt/azahar/run.sh`（12-03，12595 字节）和独立的 `/opt/azahar-rf`（azahar-rf experimental 9399f27），未改动。
 
 仍需人工或后续测试确认：
 

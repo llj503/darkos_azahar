@@ -14,7 +14,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BASE="${DARKOS_BUILD:-$HOME/darkos-build}"
-TAG="${AZAHAR_TAG:-2126.2}"
+TAG="${AZAHAR_TAG:-2127.1}"
 OUT="${OUT_DIR:-$BASE/out}"
 BIN="$OUT/azahar-qt-arm64-$TAG"
 STAGE="$BASE/bundle"

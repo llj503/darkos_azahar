@@ -1,0 +1,2504 @@
+diff --git a/src/citra_qt/CMakeLists.txt b/src/citra_qt/CMakeLists.txt
+index 8723f058a..c67559e88 100644
+--- a/src/citra_qt/CMakeLists.txt
++++ b/src/citra_qt/CMakeLists.txt
+@@ -172,6 +172,8 @@ add_library(citra_qt STATIC EXCLUDE_FROM_ALL
+     multiplayer/validation.h
+     notification_led.cpp
+     notification_led.h
++    osd_overlay.cpp
++    osd_overlay.h
+     precompiled_headers.h
+     qt_image_interface.cpp
+     qt_image_interface.h
+diff --git a/src/citra_qt/citra_qt.cpp b/src/citra_qt/citra_qt.cpp
+index f60a1083d..3524174c4 100644
+--- a/src/citra_qt/citra_qt.cpp
++++ b/src/citra_qt/citra_qt.cpp
+@@ -76,6 +76,7 @@
+ #include "citra_qt/movie/movie_play_dialog.h"
+ #include "citra_qt/movie/movie_record_dialog.h"
+ #include "citra_qt/multiplayer/state.h"
++#include "citra_qt/osd_overlay.h"
+ #include "citra_qt/qt_image_interface.h"
+ #include "citra_qt/qt_swizzle.h"
+ #include "citra_qt/uisettings.h"
+@@ -1617,17 +1618,26 @@ void GMainWindow::BootGame(const QString& filename) {
+     const std::string path = filename.toStdString();
+     auto loader = Loader::GetLoader(path);
+ 
++    osd_config_name.clear();
++    osd_per_game_active = false;
++    osd_game_config.reset();
++
+     u64 title_id{0};
+     Loader::ResultStatus res =
+         loader ? loader->ReadProgramId(title_id) : Loader::ResultStatus::Error;
+ 
+     if (Loader::ResultStatus::Success == res) {
+-        // Load per game settings
+         const std::string name{is_artic ? "" : FileUtil::GetFilename(filename.toStdString())};
+-        const std::string config_file_name =
+-            title_id == 0 ? name : fmt::format("{:016X}", title_id);
+-        LOG_INFO(Frontend, "Loading per application config file for title {}", config_file_name);
+-        QtConfig per_game_config(config_file_name, QtConfig::ConfigType::PerGameConfig);
++        osd_config_name = title_id == 0 ? name : fmt::format("{:016X}", title_id);
++        if (!osd_config_name.empty()) {
++            const std::string per_game_path =
++                fmt::format("{}/custom/{}.ini",
++                            FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir), osd_config_name);
++            osd_per_game_active = FileUtil::Exists(per_game_path);
++            LOG_INFO(Frontend, "Loading per application config file for title {}", osd_config_name);
++            osd_game_config =
++                std::make_unique<QtConfig>(osd_config_name, QtConfig::ConfigType::PerGameConfig);
++        }
+     }
+ 
+     // Artic Server cannot accept a client multiple times, so multiple loaders are not
+@@ -1650,7 +1660,9 @@ void GMainWindow::BootGame(const QString& filename) {
+     // Save configurations
+     UpdateUISettings();
+     game_list->SaveInterfaceLayout();
+-    config->Save();
++    if (!osd_per_game_active) {
++        config->Save();
++    }
+ 
+     if (!LoadROM(filename)) {
+         render_window->ReleaseRenderTarget();
+@@ -1735,6 +1747,104 @@ void GMainWindow::BootGame(const QString& filename) {
+         ShowFullscreen();
+     }
+ 
++    osd_overlay = new OsdOverlay(render_window, game_title, osd_per_game_active);
++    connect(osd_overlay, &OsdOverlay::pauseRequested, this, &GMainWindow::OnPauseGame);
++    connect(osd_overlay, &OsdOverlay::resumeRequested, this,
++            [this] { OnResumeGame(false); });
++    connect(osd_overlay, &OsdOverlay::saveStateRequested, this, [this](int slot) {
++        const int index = slot - 1;
++        if (!system.IsPoweredOn() || index < 0 ||
++            index >= static_cast<int>(actions_save_state.size())) {
++            return;
++        }
++        system.SendSignal(Core::System::Signal::Save, index);
++        system.frame_limiter.AdvanceFrame();
++        LOG_INFO(Frontend, "OSD save state requested for slot {}", index);
++        if (osd_overlay) {
++            osd_overlay->ShowMessage(QStringLiteral("正在保存状态"));
++        }
++    });
++    connect(osd_overlay, &OsdOverlay::loadStateRequested, this, [this](int slot) {
++        const int index = slot - 1;
++        if (!system.IsPoweredOn() || index < 0 ||
++            index >= static_cast<int>(actions_load_state.size())) {
++            return;
++        }
++        system.SendSignal(Core::System::Signal::Load, index);
++        system.frame_limiter.AdvanceFrame();
++        LOG_INFO(Frontend, "OSD load state requested for slot {}", index);
++        if (osd_overlay) {
++            osd_overlay->ShowMessage(QStringLiteral("正在读取状态"));
++        }
++    });
++    connect(osd_overlay, &OsdOverlay::restartRequested, this, &GMainWindow::OnRestartGame);
++    connect(osd_overlay, &OsdOverlay::exitRequested, this, [this] {
++        OnStopGame();
++        if (qEnvironmentVariable("AZAHAR_QT_SESSION") == QStringLiteral("1")) {
++            QCoreApplication::quit();
++        }
++    });
++    connect(osd_overlay, &OsdOverlay::settingsChanged, this, [this] {
++        if (osd_per_game_active && osd_game_config) {
++            osd_game_config->Save();
++        } else {
++            config->Save();
++        }
++        system.ApplySettings();
++        render_window->OnFramebufferSizeChanged();
++    });
++    connect(osd_overlay, &OsdOverlay::customLayoutChanged, this, [this](bool commit) {
++        if (commit) {
++            config->SaveCustomLayoutValues();
++        }
++        system.ApplySettings();
++        render_window->OnFramebufferSizeChanged();
++    });
++    connect(osd_overlay, &OsdOverlay::overrideToggleRequested, this, [this] {
++        if (!osd_overlay || osd_config_name.empty() || !osd_game_config) {
++            return;
++        }
++        if (osd_per_game_active) {
++            FileUtil::Delete(fmt::format("{}/custom/{}.ini",
++                                         FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir),
++                                         osd_config_name));
++            Settings::RestoreGlobalState(false);
++            config->Reload();
++            osd_per_game_active = false;
++        } else {
++            osd_overlay->PreparePerGameOverride();
++            osd_game_config->Save();
++            osd_per_game_active = true;
++        }
++        system.ApplySettings();
++        render_window->OnFramebufferSizeChanged();
++        osd_overlay->SetPerGameOverride(osd_per_game_active);
++    });
++
++    const auto apply_background = [this](const QString& path) {
++        auto& renderer = system.GPU().Renderer();
++        if (path.isEmpty()) {
++            renderer.ClearBackgroundImage();
++            return;
++        }
++        QImage image(path);
++        if (image.isNull()) {
++            LOG_ERROR(Frontend, "Failed to load background image {}", path.toStdString());
++            renderer.ClearBackgroundImage();
++            return;
++        }
++        if (image.width() > 2048 || image.height() > 2048) {
++            image = image.scaled(2048, 2048, Qt::KeepAspectRatio, Qt::SmoothTransformation);
++        }
++        image = image.convertToFormat(QImage::Format_RGBX8888);
++        const auto* bits = image.constBits();
++        std::vector<u8> pixels(bits, bits + image.sizeInBytes());
++        renderer.SetBackgroundImage(std::move(pixels), image.width(), image.height());
++        LOG_INFO(Frontend, "OSD background image set {}", path.toStdString());
++    };
++    connect(osd_overlay, &OsdOverlay::backgroundImageChanged, this, apply_background);
++    apply_background(OsdOverlay::LoadBackgroundImage());
++
+     OnResumeGame(true);
+ }
+ 
+@@ -1743,6 +1853,16 @@ void GMainWindow::ShutdownGame() {
+         return;
+     }
+ 
++    if (osd_overlay) {
++        osd_overlay->Shutdown();
++        osd_overlay->disconnect();
++        osd_overlay->deleteLater();
++        osd_overlay = nullptr;
++    }
++    osd_game_config.reset();
++    osd_config_name.clear();
++    osd_per_game_active = false;
++
+     if (ui->action_Fullscreen->isChecked()) {
+         HideFullscreen();
+     }
+diff --git a/src/citra_qt/citra_qt.h b/src/citra_qt/citra_qt.h
+index de46eefad..cc9b5708d 100644
+--- a/src/citra_qt/citra_qt.h
++++ b/src/citra_qt/citra_qt.h
+@@ -7,6 +7,7 @@
+ #include <array>
+ #include <memory>
+ #include <set>
++#include <string>
+ #include <vector>
+ #ifdef __unix__
+ #include <QDBusObjectPath>
+@@ -53,6 +54,7 @@ class LoadingScreen;
+ class MicroProfileDialog;
+ #endif
+ class MultiplayerState;
++class OsdOverlay;
+ class ProfilerWidget;
+ class QFileOpenEvent;
+ template <typename>
+@@ -402,6 +404,10 @@ private:
+     // isn't created before the check is performed
+     UserDataMigrator user_data_migrator;
+     std::unique_ptr<QtConfig> config;
++    std::unique_ptr<QtConfig> osd_game_config;
++    std::string osd_config_name;
++    bool osd_per_game_active = false;
++    OsdOverlay* osd_overlay = nullptr;
+ 
+     // Hotkeys
+     bool turbo_mode_active = false;
+diff --git a/src/citra_qt/configuration/config.cpp b/src/citra_qt/configuration/config.cpp
+index 587057ab1..d836c4f1b 100644
+--- a/src/citra_qt/configuration/config.cpp
++++ b/src/citra_qt/configuration/config.cpp
+@@ -941,6 +941,21 @@ void QtConfig::ReadWebServiceValues() {
+     qt_config->endGroup();
+ }
+ 
++void QtConfig::SaveCustomLayoutValues() {
++    qt_config->beginGroup(QStringLiteral("Layout"));
++    WriteBasicSetting(Settings::values.custom_top_x);
++    WriteBasicSetting(Settings::values.custom_top_y);
++    WriteBasicSetting(Settings::values.custom_top_width);
++    WriteBasicSetting(Settings::values.custom_top_height);
++    WriteBasicSetting(Settings::values.custom_bottom_x);
++    WriteBasicSetting(Settings::values.custom_bottom_y);
++    WriteBasicSetting(Settings::values.custom_bottom_width);
++    WriteBasicSetting(Settings::values.custom_bottom_height);
++    WriteBasicSetting(Settings::values.custom_second_layer_opacity);
++    qt_config->endGroup();
++    qt_config->sync();
++}
++
+ void QtConfig::SaveValues() {
+     if (global) {
+         SaveControlValues();
+diff --git a/src/citra_qt/configuration/config.h b/src/citra_qt/configuration/config.h
+index 524192ccc..dd9aade8c 100644
+--- a/src/citra_qt/configuration/config.h
++++ b/src/citra_qt/configuration/config.h
+@@ -23,6 +23,7 @@ public:
+ 
+     void Reload();
+     void Save();
++    void SaveCustomLayoutValues();
+ 
+     static const std::array<int, Settings::NativeButton::NumButtons> default_buttons;
+     static const std::array<std::array<int, 5>, Settings::NativeAnalog::NumAnalogs> default_analogs;
+diff --git a/src/citra_qt/osd_overlay.cpp b/src/citra_qt/osd_overlay.cpp
+new file mode 100644
+index 000000000..8f29ac3ef
+--- /dev/null
++++ b/src/citra_qt/osd_overlay.cpp
+@@ -0,0 +1,1759 @@
++// Copyright 2026 Azahar Emulator Project
++// Licensed under GPLv3 or any later version
++// Refer to the license.txt file included.
++
++#include "citra_qt/osd_overlay.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cerrno>
++#include <cmath>
++#include <cstdint>
++#include <limits>
++#include <thread>
++#include <fcntl.h>
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++#include <QApplication>
++#include <QDateTime>
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++#include <QLinearGradient>
++#include <QPainter>
++#include <QPainterPath>
++#include <QSettings>
++#include <QTime>
++#include <QTimer>
++#include "citra_qt/util/graphics_device_info.h"
++#include "common/file_util.h"
++#include "common/logging/log.h"
++#include "common/settings.h"
++#include "core/core.h"
++#include "core/frontend/input.h"
++
++// Reads the handheld gamepad straight from the kernel evdev node. The menu must keep
++// working even when SDL's joystick polling stalls, and evdev always delivers events.
++class EvdevGamepad {
++public:
++    static constexpr size_t kNumButtons = 12;
++
++    EvdevGamepad() {
++        for (auto& button : m_buttons) {
++            button.store(false, std::memory_order_relaxed);
++        }
++        for (auto& count : m_press_count) {
++            count.store(0, std::memory_order_relaxed);
++        }
++        OpenDevice();
++        RefreshButtons();
++        m_running.store(true, std::memory_order_relaxed);
++        m_thread = std::thread([this] { RefreshLoop(); });
++    }
++
++    ~EvdevGamepad() {
++        m_running.store(false, std::memory_order_relaxed);
++        if (m_thread.joinable()) {
++            m_thread.join();
++        }
++        if (m_fd >= 0) {
++            ::close(m_fd);
++        }
++    }
++
++    bool GetButton(size_t index) const {
++        return index < kNumButtons && m_buttons[index].load(std::memory_order_relaxed);
++    }
++
++    uint32_t GetPressCount(size_t index) const {
++        return index < kNumButtons ? m_press_count[index].load(std::memory_order_relaxed) : 0;
++    }
++
++    std::tuple<float, float> GetStick() const {
++        const float x = m_abs_x.load(std::memory_order_relaxed) / 32767.0f;
++        const float y = -m_abs_y.load(std::memory_order_relaxed) / 32767.0f;
++        const float r2 = x * x + y * y;
++        if (r2 > 1.0f) {
++            const float r = std::sqrt(r2);
++            return {x / r, y / r};
++        }
++        return {x, y};
++    }
++
++private:
++    void OpenDevice() {
++        QDir input_dir(QStringLiteral("/sys/class/input"));
++        const auto entries = input_dir.entryList(QStringList{QStringLiteral("event*")}, QDir::Dirs);
++        for (const QString& entry : entries) {
++            QFile name_file(QStringLiteral("/sys/class/input/%1/device/name").arg(entry));
++            if (!name_file.open(QIODevice::ReadOnly)) {
++                continue;
++            }
++            const QString name = QString::fromUtf8(name_file.readAll()).trimmed();
++            name_file.close();
++            if (name != QStringLiteral("rk3562-joystick")) {
++                continue;
++            }
++            const QString path = QStringLiteral("/dev/input/%1").arg(entry);
++            m_fd = ::open(path.toLocal8Bit().constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++            if (m_fd >= 0) {
++                LOG_INFO(Frontend, "OSD evdev gamepad opened {}", path.toStdString());
++                return;
++            }
++        }
++        m_fd = -1;
++    }
++
++    static constexpr std::array<int, kNumButtons> kCodes{
++        BTN_SELECT, BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT,
++        BTN_EAST, BTN_SOUTH, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_START};
++
++    bool RefreshButtons() {
++        unsigned long bits[(KEY_CNT + 8 * sizeof(unsigned long) - 1) /
++                           (8 * sizeof(unsigned long))]{};
++        if (m_fd < 0 || ::ioctl(m_fd, EVIOCGKEY(sizeof(bits)), bits) < 0) {
++            return false;
++        }
++        constexpr size_t bits_per_word = 8 * sizeof(unsigned long);
++        for (size_t i = 0; i < kNumButtons; ++i) {
++            const size_t bit = static_cast<size_t>(kCodes[i]);
++            m_buttons[i].store((bits[bit / bits_per_word] >> (bit % bits_per_word)) & 1UL,
++                               std::memory_order_relaxed);
++        }
++        input_absinfo abs_x{};
++        input_absinfo abs_y{};
++        if (::ioctl(m_fd, EVIOCGABS(ABS_X), &abs_x) == 0) {
++            m_abs_x.store(abs_x.value, std::memory_order_relaxed);
++        }
++        if (::ioctl(m_fd, EVIOCGABS(ABS_Y), &abs_y) == 0) {
++            m_abs_y.store(abs_y.value, std::memory_order_relaxed);
++        }
++        return true;
++    }
++
++    bool HandleEvent(const input_event& event) {
++        if (event.type == EV_KEY) {
++            for (size_t i = 0; i < kNumButtons; ++i) {
++                if (event.code == kCodes[i]) {
++                    if (event.value == 1) {
++                        m_press_count[i].fetch_add(1, std::memory_order_relaxed);
++                    }
++                    m_buttons[i].store(event.value != 0, std::memory_order_relaxed);
++                    break;
++                }
++            }
++        } else if (event.type == EV_ABS) {
++            if (event.code == ABS_X) {
++                m_abs_x.store(event.value, std::memory_order_relaxed);
++            } else if (event.code == ABS_Y) {
++                m_abs_y.store(event.value, std::memory_order_relaxed);
++            }
++        } else if (event.type == EV_SYN && event.code == SYN_DROPPED) {
++            return true;
++        }
++        return false;
++    }
++
++    void RefreshLoop() {
++        using namespace std::chrono_literals;
++        std::array<input_event, 32> events{};
++        while (m_running.load(std::memory_order_relaxed)) {
++            if (m_fd < 0) {
++                OpenDevice();
++                if (m_fd < 0) {
++                    std::this_thread::sleep_for(200ms);
++                    continue;
++                }
++                if (!RefreshButtons()) {
++                    ::close(m_fd);
++                    m_fd = -1;
++                    std::this_thread::sleep_for(200ms);
++                    continue;
++                }
++            }
++            bool resync = false;
++            for (;;) {
++                const ssize_t bytes = ::read(m_fd, events.data(), sizeof(events));
++                if (bytes < 0) {
++                    if (errno == EINTR) {
++                        continue;
++                    }
++                    if (errno == ENODEV || errno == EBADF) {
++                        ::close(m_fd);
++                        m_fd = -1;
++                    }
++                    break;
++                }
++                if (bytes == 0) {
++                    break;
++                }
++                const size_t count = static_cast<size_t>(bytes) / sizeof(input_event);
++                for (size_t i = 0; i < count; ++i) {
++                    resync = HandleEvent(events[i]) || resync;
++                }
++                if (m_fd < 0) {
++                    break;
++                }
++            }
++            if (m_fd < 0) {
++                std::this_thread::sleep_for(200ms);
++                continue;
++            }
++            if (resync && !RefreshButtons()) {
++                if (errno == ENODEV || errno == EBADF) {
++                    ::close(m_fd);
++                    m_fd = -1;
++                }
++                std::this_thread::sleep_for(200ms);
++                continue;
++            }
++            std::this_thread::sleep_for(8ms);
++        }
++    }
++
++    std::atomic<bool> m_running{false};
++    std::thread m_thread;
++    int m_fd = -1;
++    std::array<std::atomic<bool>, kNumButtons> m_buttons{};
++    std::array<std::atomic<uint32_t>, kNumButtons> m_press_count{};
++    std::atomic<int> m_abs_x{0};
++    std::atomic<int> m_abs_y{0};
++};
++;
++
++namespace {
++
++constexpr int kMainPage = 0;
++constexpr int kVideoPage = 1;
++constexpr int kAudioPage = 2;
++constexpr int kSystemPage = 3;
++constexpr int kControlsPage = 4;
++constexpr int kExitConfirmPage = 5;
++constexpr int kRestartConfirmPage = 6;
++constexpr qint64 kLongPressMs = 600;
++constexpr qint64 kRepeatDelayMs = 360;
++constexpr qint64 kRepeatIntervalMs = 110;
++constexpr int kLayoutStep = 10;
++constexpr int kLayoutMinWidth = 80;
++constexpr int kLayoutMinHeight = 60;
++constexpr int kLayoutMaxExtent = 2048;
++constexpr qint64 kLayoutStickIntervalMs = 90;
++
++qint64 NowMs() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(
++               std::chrono::steady_clock::now().time_since_epoch())
++        .count();
++}
++
++class EvdevButtonDevice final : public Input::ButtonDevice {
++public:
++    EvdevButtonDevice(std::shared_ptr<EvdevGamepad> gamepad, size_t index)
++        : m_gamepad{std::move(gamepad)}, m_index{index} {}
++
++    bool GetStatus() const override {
++        return m_gamepad->GetButton(m_index);
++    }
++
++private:
++    std::shared_ptr<EvdevGamepad> m_gamepad;
++    size_t m_index;
++};
++
++class EvdevAnalogDevice final : public Input::AnalogDevice {
++public:
++    explicit EvdevAnalogDevice(std::shared_ptr<EvdevGamepad> gamepad)
++        : m_gamepad{std::move(gamepad)} {}
++
++    std::tuple<float, float> GetStatus() const override {
++        return m_gamepad->GetStick();
++    }
++
++private:
++    std::shared_ptr<EvdevGamepad> m_gamepad;
++};
++
++QString BackgroundDirectory() {
++    return QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::UserDir)) +
++           QStringLiteral("/backgrounds");
++}
++
++QString OsdSettingsFile() {
++    return QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir)) +
++           QStringLiteral("/osd.ini");
++}
++
++bool Malisx2Installed() {
++    return QFileInfo::exists(QStringLiteral("/opt/malisx2-0.6.1/malisx2.json")) ||
++           QFileInfo::exists(QStringLiteral("/opt/malisx2/malisx2.json"));
++}
++
++QString LoadVulkanDriver() {
++    QSettings settings(OsdSettingsFile(), QSettings::IniFormat);
++    const QString driver = settings.value(QStringLiteral("vulkan/driver")).toString();
++    return driver == QStringLiteral("malisx2") ? driver : QStringLiteral("libmali");
++}
++
++void SaveVulkanDriver(const QString& driver) {
++    QSettings settings(OsdSettingsFile(), QSettings::IniFormat);
++    settings.setValue(QStringLiteral("vulkan/driver"), driver);
++    settings.sync();
++}
++
++bool LoadEnglishLanguage() {
++    QSettings settings(OsdSettingsFile(), QSettings::IniFormat);
++    return settings.value(QStringLiteral("ui/language")).toString() ==
++           QStringLiteral("en");
++}
++
++void SaveEnglishLanguage(bool english) {
++    QSettings settings(OsdSettingsFile(), QSettings::IniFormat);
++    settings.setValue(QStringLiteral("ui/language"),
++                      english ? QStringLiteral("en") : QStringLiteral("zh"));
++    settings.sync();
++}
++
++bool LoadShowFps() {
++    QSettings settings(OsdSettingsFile(), QSettings::IniFormat);
++    return settings.value(QStringLiteral("ui/show_fps"), false).toBool();
++}
++
++void SaveShowFps(bool enabled) {
++    QSettings settings(OsdSettingsFile(), QSettings::IniFormat);
++    settings.setValue(QStringLiteral("ui/show_fps"), enabled);
++    settings.sync();
++}
++
++#ifdef ENABLE_VULKAN
++const std::vector<QString>& VulkanDeviceNames() {
++    static const std::vector<QString> names = GetVulkanPhysicalDevices();
++    return names;
++}
++#endif
++
++} // namespace
++
++OsdOverlay::OsdOverlay(QWidget* parent, const QString& game_title, bool per_game_active)
++    : QWidget(parent), m_per_game_active{per_game_active}, m_game_title{game_title} {
++    setObjectName(QStringLiteral("azaharOsdOverlay"));
++    setAttribute(Qt::WA_NoSystemBackground);
++    setAttribute(Qt::WA_TranslucentBackground);
++    setAttribute(Qt::WA_TransparentForMouseEvents);
++    setAttribute(Qt::WA_AlwaysStackOnTop);
++    setAttribute(Qt::WA_NativeWindow);
++    setAttribute(Qt::WA_DontCreateNativeAncestors);
++    setFocusPolicy(Qt::NoFocus);
++    hide();
++
++    if (LoadEnglishLanguage()) {
++        m_language = Language::English;
++    }
++    m_show_fps = LoadShowFps();
++    BuildPages();
++    CreateInputDevices();
++
++    m_timer = new QTimer(this);
++    m_timer->setInterval(16);
++    connect(m_timer, &QTimer::timeout, this, &OsdOverlay::PollInput);
++    m_timer->start();
++
++    m_banner_timer = new QTimer(this);
++    m_banner_timer->setSingleShot(true);
++    connect(m_banner_timer, &QTimer::timeout, this, [this] {
++        m_banner.clear();
++        repaint();
++    });
++
++    if (parent) {
++        parent->installEventFilter(this);
++        setGeometry(parent->rect());
++    }
++}
++
++OsdOverlay::~OsdOverlay() {
++    Shutdown();
++}
++
++void OsdOverlay::Shutdown() {
++    if (m_shutdown) {
++        return;
++    }
++    m_shutdown = true;
++    if (m_layout_editor) {
++        m_layout_editor = false;
++        emit customLayoutChanged(true);
++    }
++    if (m_timer) {
++        m_timer->stop();
++    }
++    if (m_banner_timer) {
++        m_banner_timer->stop();
++    }
++    hide();
++}
++
++QStringList OsdOverlay::AvailableBackgroundImages() {
++    QDir dir(BackgroundDirectory());
++    if (!dir.exists()) {
++        dir.mkpath(QStringLiteral("."));
++    }
++    const QStringList filters{QStringLiteral("*.png"), QStringLiteral("*.jpg"),
++                              QStringLiteral("*.jpeg"), QStringLiteral("*.webp"),
++                              QStringLiteral("*.bmp")};
++    QStringList images;
++    for (const QFileInfo& entry : dir.entryInfoList(filters, QDir::Files, QDir::Name)) {
++        images.append(entry.absoluteFilePath());
++    }
++    return images;
++}
++
++QString OsdOverlay::LoadBackgroundImage() {
++    QSettings settings(OsdSettingsFile(), QSettings::IniFormat);
++    return settings.value(QStringLiteral("background/image")).toString();
++}
++
++void OsdOverlay::SaveBackgroundImage(const QString& path) {
++    QSettings settings(OsdSettingsFile(), QSettings::IniFormat);
++    if (path.isEmpty()) {
++        settings.remove(QStringLiteral("background/image"));
++    } else {
++        settings.setValue(QStringLiteral("background/image"), path);
++    }
++    settings.sync();
++}
++
++QString OsdOverlay::Tr(const char* zh, const char* en) const {
++    return QString::fromUtf8(m_language == Language::English ? en : zh);
++}
++
++void OsdOverlay::SetLanguage(Language language) {
++    if (language == m_language) {
++        return;
++    }
++    m_language = language;
++    SaveEnglishLanguage(language == Language::English);
++    const int page = m_current_page;
++    const int selected = m_selected;
++    const int previous_page = m_previous_page;
++    const int previous_selection = m_previous_selection;
++    const int scroll = m_scroll;
++    BuildPages();
++    m_current_page = std::clamp(page, 0, static_cast<int>(m_pages.size()) - 1);
++    m_selected =
++        std::clamp(selected, 0, static_cast<int>(m_pages[m_current_page].rows.size()) - 1);
++    m_previous_page = previous_page;
++    m_previous_selection = previous_selection;
++    m_scroll = scroll;
++    ShowMessage(Tr("界面语言已切换", "Language switched"));
++    repaint();
++}
++
++void OsdOverlay::SetShowFps(bool enabled) {
++    if (m_show_fps == enabled) {
++        return;
++    }
++    m_show_fps = enabled;
++    SaveShowFps(enabled);
++    if (!m_open) {
++        if (enabled) {
++            show();
++            raise();
++            m_last_fps_paint = NowMs();
++            repaint();
++        } else {
++            hide();
++        }
++    }
++}
++
++void OsdOverlay::SetPerGameOverride(bool active) {
++    m_per_game_active = active;
++    BuildPages();
++    m_selected = std::clamp(m_selected, 0, static_cast<int>(m_pages[m_current_page].rows.size()) - 1);
++    ShowMessage(active ? Tr("已启用本游戏独立设置", "Per-game settings enabled")
++                       : Tr("已删除本游戏独立设置", "Per-game settings removed"));
++    repaint();
++}
++
++void OsdOverlay::PreparePerGameOverride() {
++    m_per_game_active = true;
++    Snapshot(Settings::values.resolution_factor);
++    Snapshot(Settings::values.layout_option);
++    Snapshot(Settings::values.swap_screen);
++    Snapshot(Settings::values.frame_limit);
++    Snapshot(Settings::values.use_disk_shader_cache);
++    Snapshot(Settings::values.volume);
++    Snapshot(Settings::values.enable_audio_stretching);
++    Snapshot(Settings::values.enable_realtime_audio);
++    Snapshot(Settings::values.is_new_3ds);
++    Snapshot(Settings::values.cpu_clock_percentage);
++    Snapshot(Settings::values.region_value);
++}
++
++void OsdOverlay::ShowMessage(const QString& message) {
++    m_banner = message;
++    if (m_banner_timer) {
++        m_banner_timer->start(1800);
++    }
++    repaint();
++}
++
++void OsdOverlay::BuildPages() {
++    m_pages.clear();
++    m_pages.resize(7);
++    m_pages[kMainPage].title = QStringLiteral("Azahar Nano");
++    m_pages[kVideoPage].title = Tr("视频", "Video");
++    m_pages[kAudioPage].title = Tr("音频", "Audio");
++    m_pages[kSystemPage].title = Tr("系统", "System");
++    m_pages[kControlsPage].title = Tr("操作说明", "Controls");
++    m_pages[kExitConfirmPage].title = Tr("退出游戏", "Exit Game");
++    m_pages[kRestartConfirmPage].title = Tr("重新开始", "Restart");
++
++    Page& main = m_pages[kMainPage];
++    AddAction(main, Tr("继续游戏", "Resume Game"), Tr("返回游戏", "Return to the game"),
++              [this] { RequestResume(Button::A); });
++    AddAction(main, Tr("保存状态", "Save State"),
++              Tr("保存到当前槽位", "Save to the current slot"),
++              [this] { emit saveStateRequested(m_slot); });
++    AddAction(main, Tr("读取状态", "Load State"),
++              Tr("读取当前槽位", "Load the current slot"),
++              [this] { emit loadStateRequested(m_slot); });
++    AddChoice(main, Tr("存档槽位", "State Slot"), Tr("即时存档槽位", "Save state slot"),
++              QStringList{QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3"),
++                          QStringLiteral("4"), QStringLiteral("5"), QStringLiteral("6"),
++                          QStringLiteral("7"), QStringLiteral("8"), QStringLiteral("9"),
++                          QStringLiteral("10")},
++              m_slot - 1, [this](int index) { m_slot = index + 1; });
++    AddPageRow(main, Tr("视频", "Video"),
++               Tr("分辨率、布局、帧率与着色器",
++                  "Resolution, layout, frame rate and shaders"),
++               kVideoPage);
++    AddPageRow(main, Tr("音频", "Audio"),
++               Tr("音量与音频时序", "Volume and audio timing"), kAudioPage);
++    AddPageRow(main, Tr("系统", "System"),
++               Tr("主机模式、区域与 CPU 时钟", "Console mode, region and CPU clock"),
++               kSystemPage);
++    AddPageRow(main, Tr("操作说明", "Controls"),
++               Tr("手柄按键说明", "Gamepad button guide"), kControlsPage);
++    AddAction(main,
++              m_per_game_active ? Tr("删除本游戏独立设置", "Remove Per-Game Settings")
++                                : Tr("创建本游戏独立设置", "Create Per-Game Settings"),
++              m_per_game_active ? Tr("移除本游戏的独立设置", "Remove settings for this game")
++                                : Tr("仅对本游戏保存独立设置",
++                                     "Save settings for this game only"),
++              [this] { emit overrideToggleRequested(); });
++    AddPageRow(main, Tr("重新开始游戏", "Restart Game"),
++               Tr("重新启动本游戏", "Restart this game"), kRestartConfirmPage);
++    AddPageRow(main, Tr("退出游戏", "Exit Game"),
++               Tr("返回游戏列表", "Return to the game list"), kExitConfirmPage);
++
++    Page& video = m_pages[kVideoPage];
++    std::vector<std::pair<QString, Settings::GraphicsAPI>> api_choices;
++#ifdef ENABLE_OPENGL
++    api_choices.emplace_back(QStringLiteral("OpenGL"), Settings::GraphicsAPI::OpenGL);
++#endif
++#ifdef ENABLE_VULKAN
++    api_choices.emplace_back(QStringLiteral("Vulkan"), Settings::GraphicsAPI::Vulkan);
++#endif
++    AddChoice(video, Tr("图形接口", "Graphics API"),
++              Tr("渲染后端，重启游戏后生效", "Rendering backend, effective after restart"),
++              Settings::values.graphics_api, api_choices);
++#ifdef ENABLE_VULKAN
++    const std::vector<QString>& vulkan_devices = VulkanDeviceNames();
++    if (vulkan_devices.empty()) {
++        AddInfo(video, Tr("Vulkan 设备", "Vulkan Device"),
++                Tr("未检测到可用的 Vulkan 设备", "No Vulkan device found"));
++    } else {
++        std::vector<std::pair<QString, u32>> device_choices;
++        device_choices.reserve(vulkan_devices.size());
++        for (u32 index = 0; index < vulkan_devices.size(); ++index) {
++            device_choices.emplace_back(vulkan_devices[index], index);
++        }
++        AddChoice(video, Tr("Vulkan 设备", "Vulkan Device"),
++                  Tr("物理显卡，重启游戏后生效", "Physical GPU, effective after restart"),
++                  Settings::values.physical_device, device_choices);
++    }
++    if (Malisx2Installed()) {
++        const bool malisx2 = LoadVulkanDriver() == QStringLiteral("malisx2");
++        AddChoice(video, Tr("Vulkan 驱动", "Vulkan Driver"),
++                  Tr("Mali Vulkan ICD，重启游戏后生效",
++                     "Mali Vulkan ICD, effective after restart"),
++                  QStringList{QStringLiteral("libmali"), QStringLiteral("malisx2")},
++                  malisx2 ? 1 : 0, [this](int index) {
++                      SaveVulkanDriver(index == 1 ? QStringLiteral("malisx2")
++                                                  : QStringLiteral("libmali"));
++                      ShowMessage(Tr("Vulkan 驱动已保存", "Vulkan driver saved"));
++                  });
++    } else {
++        AddInfo(video, Tr("Vulkan 驱动", "Vulkan Driver"),
++                Tr("仅 libmali（未安装 malisx2）",
++                   "Only libmali (malisx2 not installed)"));
++    }
++#endif
++    AddChoice(video, Tr("分辨率", "Resolution"),
++              Tr("内部渲染分辨率", "Internal render resolution"),
++              Settings::values.resolution_factor,
++              {{Tr("原生", "Native"), 1u},
++               {QStringLiteral("2x"), 2u},
++               {QStringLiteral("3x"), 3u},
++               {QStringLiteral("4x"), 4u}});
++    AddChoice(video, Tr("屏幕布局", "Screen Layout"),
++              Tr("双屏排列方式", "Dual-screen arrangement"),
++              Settings::values.layout_option,
++              {{Tr("默认", "Default"), Settings::LayoutOption::Default},
++               {Tr("单屏", "Single Screen"), Settings::LayoutOption::SingleScreen},
++               {Tr("大屏", "Large Screen"), Settings::LayoutOption::LargeScreen},
++               {Tr("横排", "Side by Side"), Settings::LayoutOption::SideScreen},
++               {Tr("混合", "Hybrid"), Settings::LayoutOption::HybridScreen},
++               {Tr("自定义", "Custom"), Settings::LayoutOption::CustomLayout}});
++    AddAction(video, Tr("自定义布局编辑器", "Custom Layout Editor"),
++              Tr("拖动、缩放上下屏", "Drag and resize the screens"),
++              [this] { OpenLayoutEditor(); });
++    const QStringList background_images = AvailableBackgroundImages();
++    QStringList background_choices{Tr("关闭", "Off")};
++    const QString background_current = LoadBackgroundImage();
++    int background_selected = 0;
++    for (const QString& image_path : background_images) {
++        background_choices.append(QFileInfo(image_path).fileName());
++        if (!background_current.isEmpty() && image_path == background_current) {
++            background_selected = static_cast<int>(background_choices.size()) - 1;
++        }
++    }
++    AddChoice(video, Tr("背景图片", "Background Image"),
++              Tr("填充布局黑边，图片放入数据目录 backgrounds",
++                 "Fill layout borders; images go in the backgrounds folder"),
++              background_choices, background_selected,
++              [this, background_images](int index) {
++                  const QString path = index <= 0 ? QString() : background_images.value(index - 1);
++                  SaveBackgroundImage(path);
++                  emit backgroundImageChanged(path);
++                  ShowMessage(path.isEmpty() ? Tr("背景已关闭", "Background off")
++                                             : Tr("背景已应用", "Background applied"));
++              });
++    AddToggle(video, Tr("交换屏幕", "Swap Screens"),
++              Tr("交换上下屏", "Swap top/bottom screens"),
++              Settings::values.swap_screen);
++    AddChoice(video, Tr("模拟速度", "Emulation Speed"),
++              Tr("按原生速度的百分比运行，100% 为全速",
++                 "Run at a percentage of native speed; 100% is full speed"),
++              Settings::values.frame_limit,
++              {{Tr("25%", "25%"), 25.0},
++               {Tr("50%", "50%"), 50.0},
++               {Tr("100%（原生）", "100% (native)"), 100.0},
++               {Tr("不限速", "Unthrottled"), 0.0}});
++    AddChoice(video, Tr("显示帧率", "Show FPS"),
++              Tr("返回游戏后在右上角显示帧率",
++                 "Show the frame rate in the top-right corner"),
++              QStringList{Tr("关闭", "Off"), Tr("开启", "On")},
++              m_show_fps ? 1 : 0, [this](int index) {
++                  const bool enabled = index == 1;
++                  SetShowFps(enabled);
++                  ShowMessage(enabled ? Tr("帧率显示已开启", "FPS display on")
++                                      : Tr("帧率显示已关闭", "FPS display off"));
++              });
++    AddToggle(video, Tr("着色器缓存", "Shader Cache"),
++              Tr("缓存已编译着色器以加快启动",
++                 "Cache compiled shaders for faster startup"),
++              Settings::values.use_disk_shader_cache);
++
++    Page& audio = m_pages[kAudioPage];
++    std::vector<std::pair<QString, float>> volume_choices;
++    for (int percent = 0; percent <= 100; percent += 10) {
++        volume_choices.emplace_back(QStringLiteral("%1%").arg(percent), percent / 100.0f);
++    }
++    AddChoice(audio, Tr("音量", "Volume"), Tr("游戏音量", "Game volume"),
++              Settings::values.volume, volume_choices);
++    AddToggle(audio, Tr("音频拉伸", "Audio Stretching"),
++              Tr("按模拟速度调整音频", "Adjust audio to emulation speed"),
++              Settings::values.enable_audio_stretching);
++    AddToggle(audio, Tr("实时音频", "Realtime Audio"),
++              Tr("按真实时间调整音频", "Adjust audio to real time"),
++              Settings::values.enable_realtime_audio);
++
++    Page& system = m_pages[kSystemPage];
++    AddChoice(system, Tr("界面语言", "Language"),
++              Tr("OSD 菜单显示语言", "OSD menu display language"),
++              QStringList{QStringLiteral("中文"), QStringLiteral("English")},
++              m_language == Language::English ? 1 : 0, [this](int index) {
++                  const Language language =
++                      index == 1 ? Language::English : Language::Chinese;
++                  QTimer::singleShot(0, this, [this, language] { SetLanguage(language); });
++              });
++    AddToggle(system, Tr("New 3DS 模式", "New 3DS Mode"),
++              Tr("使用 New 3DS 的 CPU 与内存规格",
++                 "Use New 3DS CPU and memory specs"),
++              Settings::values.is_new_3ds);
++    AddChoice(system, Tr("CPU 时钟", "CPU Clock"),
++              Tr("模拟 CPU 频率百分比", "Emulated CPU frequency percentage"),
++              Settings::values.cpu_clock_percentage,
++              {{QStringLiteral("50%"), 50},
++               {QStringLiteral("75%"), 75},
++               {QStringLiteral("100%"), 100},
++               {QStringLiteral("150%"), 150},
++               {QStringLiteral("200%"), 200},
++               {QStringLiteral("300%"), 300},
++               {QStringLiteral("400%"), 400}});
++    AddChoice(system, Tr("区域", "Region"), Tr("主机区域", "Console region"),
++              Settings::values.region_value,
++              {{Tr("自动", "Auto"), Settings::REGION_VALUE_AUTO_SELECT},
++               {Tr("日本", "Japan"), 0},
++               {Tr("美国", "USA"), 1},
++               {Tr("欧洲", "Europe"), 2},
++               {Tr("澳大利亚", "Australia"), 3},
++               {Tr("中国", "China"), 4},
++               {Tr("韩国", "Korea"), 5}});
++    AddInfo(system, Tr("部分系统设置将在下次启动游戏时生效。",
++                       "Some system settings take effect on next launch."));
++
++    Page& controls = m_pages[kControlsPage];
++    AddInfo(controls, Tr("导航：方向键 / 左摇杆", "Navigate: D-pad / left stick"));
++    AddInfo(controls, Tr("确认 / 激活：A", "Confirm / activate: A"));
++    AddInfo(controls, Tr("返回 / 恢复：B", "Back / resume: B"));
++    AddInfo(controls, Tr("调整数值：左 / 右", "Adjust value: left / right"));
++    AddInfo(controls, Tr("切换页签：X / Y", "Switch tab: X / Y"));
++    AddInfo(controls, Tr("打开菜单：短按 Select", "Open menu: tap Select"));
++    AddInfo(controls, Tr("关闭菜单：短按 Select", "Close menu: tap Select"));
++    AddInfo(controls, Tr("退出游戏：长按 Select", "Exit game: hold Select"));
++
++    Page& exit_confirm = m_pages[kExitConfirmPage];
++    AddInfo(exit_confirm, Tr("未保存的进度将丢失。", "Unsaved progress will be lost."));
++    AddAction(exit_confirm, Tr("确认退出", "Confirm Exit"),
++              Tr("返回游戏列表", "Return to the game list"),
++              [this] {
++                  hide();
++                  m_open = false;
++                  m_exiting = true;
++                  emit exitRequested();
++              });
++    AddAction(exit_confirm, Tr("取消", "Cancel"), Tr("返回菜单", "Back to menu"),
++              [this] { GoBack(); });
++
++    Page& restart_confirm = m_pages[kRestartConfirmPage];
++    AddInfo(restart_confirm,
++            Tr("游戏将从标题画面重新开始。", "The game will restart from the title screen."));
++    AddAction(restart_confirm, Tr("确认重启", "Confirm Restart"),
++              Tr("立即重启", "Restart now"),
++              [this] {
++                  hide();
++                  m_open = false;
++                  emit restartRequested();
++              });
++    AddAction(restart_confirm, Tr("取消", "Cancel"), Tr("返回菜单", "Back to menu"),
++              [this] { GoBack(); });
++
++    m_current_page = std::clamp(m_current_page, 0, static_cast<int>(m_pages.size()) - 1);
++    m_selected = std::clamp(m_selected, 0, static_cast<int>(m_pages[m_current_page].rows.size()) - 1);
++    m_scroll = 0;
++}
++
++void OsdOverlay::AddAction(Page& page, const QString& label, const QString& hint,
++                           std::function<void()> activate) {
++    Row row;
++    row.kind = RowKind::Action;
++    row.label = label;
++    row.hint = hint;
++    row.activate = std::move(activate);
++    page.rows.push_back(std::move(row));
++}
++
++void OsdOverlay::AddInfo(Page& page, const QString& label, const QString& hint) {
++    Row row;
++    row.kind = RowKind::Info;
++    row.label = label;
++    row.hint = hint;
++    page.rows.push_back(std::move(row));
++}
++
++void OsdOverlay::AddPageRow(Page& page, const QString& label, const QString& hint, int target) {
++    Row row;
++    row.kind = RowKind::Page;
++    row.label = label;
++    row.hint = hint;
++    row.page = target;
++    page.rows.push_back(std::move(row));
++}
++
++void OsdOverlay::AddChoice(Page& page, const QString& label, const QString& hint,
++                           const QStringList& choices, int selected,
++                           std::function<void(int)> change) {
++    Row row;
++    row.kind = RowKind::Choice;
++    row.label = label;
++    row.hint = hint;
++    row.choices = choices;
++    row.selected = std::clamp(selected, 0, static_cast<int>(choices.size()) - 1);
++    row.change = std::move(change);
++    page.rows.push_back(std::move(row));
++}
++
++template <typename Type, bool ranged>
++void OsdOverlay::AddChoice(Page& page, const QString& label, const QString& hint,
++                           Settings::SwitchableSetting<Type, ranged>& setting,
++                           const std::vector<std::pair<QString, Type>>& choices) {
++    QStringList labels;
++    std::vector<Type> values;
++    labels.reserve(static_cast<qsizetype>(choices.size()));
++    values.reserve(choices.size());
++    int selected = 0;
++    double best_distance = std::numeric_limits<double>::infinity();
++    for (size_t i = 0; i < choices.size(); ++i) {
++        labels.append(choices[i].first);
++        values.push_back(choices[i].second);
++        const double distance =
++            std::abs(static_cast<double>(setting.GetValue()) - static_cast<double>(choices[i].second));
++        if (distance < best_distance) {
++            best_distance = distance;
++            selected = static_cast<int>(i);
++        }
++    }
++    AddChoice(page, label, hint, labels, selected, [this, &setting, values](int index) {
++        if (index < 0 || static_cast<size_t>(index) >= values.size()) {
++            return;
++        }
++        Assign(setting, values[index]);
++        emit settingsChanged();
++        ShowMessage(Tr("设置已保存", "Settings saved"));
++    });
++}
++
++template <typename Type, bool ranged>
++void OsdOverlay::AddToggle(Page& page, const QString& label, const QString& hint,
++                           Settings::SwitchableSetting<Type, ranged>& setting) {
++    AddChoice(page, label, hint, setting,
++              {{Tr("关闭", "Off"), Type{0}}, {Tr("开启", "On"), Type{1}}});
++}
++
++template <typename Type, bool ranged>
++void OsdOverlay::Assign(Settings::SwitchableSetting<Type, ranged>& setting, const Type& value) {
++    setting.SetGlobal(!m_per_game_active);
++    setting.SetValue(value);
++    LOG_INFO(Frontend, "OSD setting {}={} per_game={}", setting.GetLabel(), value,
++             m_per_game_active);
++}
++
++template <typename Type, bool ranged>
++void OsdOverlay::Snapshot(Settings::SwitchableSetting<Type, ranged>& setting) {
++    const Type value = setting.GetValue();
++    setting.SetGlobal(false);
++    setting.SetValue(value);
++}
++
++void OsdOverlay::CreateInputDevices() {
++    m_gamepad = std::make_shared<EvdevGamepad>();
++    for (size_t i = 0; i < m_buttons.size(); ++i) {
++        m_buttons[i] = std::make_unique<EvdevButtonDevice>(m_gamepad, i);
++    }
++    m_stick = std::make_unique<EvdevAnalogDevice>(m_gamepad);
++}
++
++void OsdOverlay::PollInput() {
++    const qint64 now = NowMs();
++    if (m_shutdown || m_exiting || !parentWidget() || !parentWidget()->isVisible()) {
++        return;
++    }
++
++    if (m_show_fps && !m_open) {
++        if (!isVisible()) {
++            show();
++            raise();
++            m_last_fps_paint = now;
++            repaint();
++        } else if (now - m_last_fps_paint >= 500) {
++            m_last_fps_paint = now;
++            repaint();
++        }
++    }
++
++    for (size_t i = 0; i < m_buttons.size(); ++i) {
++        const bool down = m_buttons[i] && m_buttons[i]->GetStatus();
++        const auto button = static_cast<Button>(i);
++        if (button == Button::Select) {
++            HandleButton(button, down, m_button_down[i], now);
++        } else {
++            const uint32_t count = m_gamepad ? m_gamepad->GetPressCount(i) : 0;
++            const uint32_t pending = count - m_last_press_count[i];
++            m_last_press_count[i] = count;
++            const uint32_t replay = std::min<uint32_t>(pending, 8);
++            for (uint32_t n = 0; n < replay; ++n) {
++                HandleButton(button, true, false, now);
++                if (m_shutdown) {
++                    return;
++                }
++            }
++            if (replay == 0 && down && !m_button_down[i]) {
++                HandleButton(button, true, false, now);
++            }
++        }
++        m_button_down[i] = down;
++        if (m_shutdown) {
++            return;
++        }
++    }
++
++    if (m_stick) {
++        const auto [x, y] = m_stick->GetStatus();
++        const float old_x = m_stick_x;
++        const float old_y = m_stick_y;
++        m_stick_x = x;
++        m_stick_y = y;
++        if (m_open && !m_resume_pending) {
++            if (m_layout_editor) {
++                HandleLayoutStick(x, y);
++            } else {
++                if (x < -0.55f && old_x >= -0.35f) {
++                    MoveSelection(-1);
++                } else if (x > 0.55f && old_x <= 0.35f) {
++                    MoveSelection(1);
++                }
++                if (y > 0.55f && old_y <= 0.35f) {
++                    MoveSelection(-1);
++                } else if (y < -0.55f && old_y >= -0.35f) {
++                    MoveSelection(1);
++                }
++            }
++        }
++    }
++
++    if (m_resume_pending && !m_button_down[static_cast<size_t>(m_resume_button)]) {
++        FinishResume();
++    }
++}
++
++void OsdOverlay::HandleButton(Button button, bool down, bool was_down, qint64 now) {
++    const size_t index = static_cast<size_t>(button);
++    if (button == Button::Select) {
++        if (down && !was_down) {
++            m_select_pressed_at = now;
++            m_select_long_fired = false;
++        }
++        if (down && !m_select_long_fired && now - m_select_pressed_at >= kLongPressMs) {
++            m_select_long_fired = true;
++            if (m_layout_editor) {
++                m_layout_editor = false;
++                emit customLayoutChanged(true);
++            }
++            m_open = false;
++            hide();
++            m_exiting = true;
++            emit exitRequested();
++            return;
++        }
++        if (!down && was_down && !m_select_long_fired &&
++            now - m_select_pressed_at < kLongPressMs) {
++            if (m_open) {
++                if (m_layout_editor) {
++                    m_layout_editor = false;
++                    emit customLayoutChanged(true);
++                }
++                RequestResume(Button::Select);
++            } else {
++                OpenMenu();
++            }
++        }
++        return;
++    }
++
++    if (!m_open || m_resume_pending) {
++        return;
++    }
++
++    if (down && !was_down) {
++        m_button_pressed_at[index] = now;
++        m_button_last_repeat[index] = now;
++    }
++
++    const bool rising = down && !was_down;
++    const bool repeat = down && was_down && now - m_button_pressed_at[index] >= kRepeatDelayMs &&
++                        now - m_button_last_repeat[index] >= kRepeatIntervalMs;
++    if (repeat) {
++        m_button_last_repeat[index] = now;
++    }
++
++    if (m_layout_editor) {
++        HandleLayoutInput(button, rising, repeat);
++        return;
++    }
++
++    switch (button) {
++    case Button::Up:
++        if (rising || repeat) {
++            MoveSelection(-1);
++        }
++        break;
++    case Button::Down:
++        if (rising || repeat) {
++            MoveSelection(1);
++        }
++        break;
++    case Button::Left:
++        if (rising || repeat) {
++            ChangeChoice(-1);
++        }
++        break;
++    case Button::Right:
++        if (rising || repeat) {
++            ChangeChoice(1);
++        }
++        break;
++    case Button::A:
++        if (rising) {
++            ActivateSelected();
++        }
++        break;
++    case Button::B:
++        if (rising) {
++            GoBack();
++        }
++        break;
++    case Button::X:
++        if (rising) {
++            SwitchPage(-1);
++        }
++        break;
++    case Button::Y:
++        if (rising) {
++            SwitchPage(1);
++        }
++        break;
++    case Button::L1:
++        if (rising) {
++            SwitchPage(-1);
++        }
++        break;
++    case Button::R1:
++        if (rising) {
++            SwitchPage(1);
++        }
++        break;
++    case Button::Start:
++        if (rising) {
++            RequestResume(Button::Start);
++        }
++        break;
++    default:
++        break;
++    }
++}
++
++void OsdOverlay::OpenMenu() {
++    if (m_shutdown || !parentWidget() || !parentWidget()->isVisible()) {
++        return;
++    }
++    m_open = true;
++    m_resume_pending = false;
++    m_layout_editor = false;
++    m_current_page = kMainPage;
++    m_previous_page = kMainPage;
++    m_selected = 0;
++    m_scroll = 0;
++    m_banner.clear();
++    BuildPages();
++    LOG_INFO(Frontend, "OSD opened");
++    show();
++    raise();
++    repaint();
++    emit pauseRequested();
++}
++
++void OsdOverlay::RequestResume(Button button) {
++    if (!m_open || m_resume_pending) {
++        return;
++    }
++    m_resume_pending = true;
++    m_resume_button = button;
++    ShowMessage(Tr("松开按键以继续", "Release the button to resume"));
++    repaint();
++}
++
++void OsdOverlay::FinishResume() {
++    if (!m_resume_pending) {
++        return;
++    }
++    m_resume_pending = false;
++    m_open = false;
++    LOG_INFO(Frontend, "OSD resumed");
++    if (m_show_fps) {
++        show();
++        raise();
++        m_last_fps_paint = NowMs();
++        repaint();
++    } else {
++        hide();
++    }
++    emit resumeRequested();
++}
++
++void OsdOverlay::MoveSelection(int delta) {
++    auto& rows = m_pages[m_current_page].rows;
++    if (rows.empty()) {
++        return;
++    }
++    m_selected = (m_selected + delta + static_cast<int>(rows.size())) % rows.size();
++    const int visible_rows = ListVisibleRows();
++    if (m_selected < m_scroll) {
++        m_scroll = m_selected;
++    } else if (m_selected >= m_scroll + visible_rows) {
++        m_scroll = m_selected - visible_rows + 1;
++    }
++    repaint();
++}
++
++void OsdOverlay::ChangeChoice(int delta) {
++    Row& row = m_pages[m_current_page].rows[m_selected];
++    if (row.kind == RowKind::Choice && !row.choices.isEmpty()) {
++        row.selected = (row.selected + delta + row.choices.size()) % row.choices.size();
++        row.change(row.selected);
++        repaint();
++    } else if (row.kind != RowKind::Choice) {
++        SwitchPage(delta);
++    }
++}
++
++void OsdOverlay::ActivateSelected() {
++    Row& row = m_pages[m_current_page].rows[m_selected];
++    switch (row.kind) {
++    case RowKind::Action:
++        row.activate();
++        break;
++    case RowKind::Choice:
++        ChangeChoice(1);
++        break;
++    case RowKind::Page:
++        OpenPage(row.page);
++        break;
++    case RowKind::Info:
++        break;
++    }
++    repaint();
++}
++
++void OsdOverlay::OpenPage(int page) {
++    if (page < 0 || page >= static_cast<int>(m_pages.size()) || page == m_current_page) {
++        return;
++    }
++    m_previous_page = m_current_page;
++    m_previous_selection = m_selected;
++    m_current_page = page;
++    m_selected = page == kExitConfirmPage || page == kRestartConfirmPage ? 1 : 0;
++    m_scroll = 0;
++    repaint();
++}
++
++void OsdOverlay::GoBack() {
++    if (m_current_page == kMainPage) {
++        RequestResume(Button::B);
++        return;
++    }
++    m_current_page = m_previous_page;
++    m_selected = m_previous_selection;
++    m_scroll = 0;
++    repaint();
++}
++
++void OsdOverlay::SwitchPage(int delta) {
++    if (m_current_page > kControlsPage) {
++        return;
++    }
++    int page = (m_current_page + delta + kControlsPage + 1) % (kControlsPage + 1);
++    if (page == m_current_page) {
++        return;
++    }
++    m_previous_page = kMainPage;
++    m_previous_selection = 0;
++    m_current_page = page;
++    m_selected = 0;
++    m_scroll = 0;
++    repaint();
++}
++
++void OsdOverlay::ReadBattery() {
++    const qint64 now = NowMs();
++    if (now - m_last_battery_read < 5000) {
++        return;
++    }
++    m_last_battery_read = now;
++    for (const QString& path : {QStringLiteral("/sys/class/power_supply/battery/capacity"),
++                                QStringLiteral("/sys/class/power_supply/bms/capacity")}) {
++        QFile file(path);
++        if (file.open(QIODevice::ReadOnly)) {
++            bool ok = false;
++            const int value = file.readAll().trimmed().toInt(&ok);
++            if (ok) {
++                m_battery = std::clamp(value, 0, 100);
++                return;
++            }
++        }
++    }
++    m_battery = -1;
++}
++
++QRect OsdOverlay::PanelRect() const {
++    const int panel_width = std::min(900, std::max(320, width() - 48));
++    const int panel_height = std::min(650, std::max(300, height() - 48));
++    return QRect((width() - panel_width) / 2, (height() - panel_height) / 2, panel_width,
++                 panel_height);
++}
++
++QRect OsdOverlay::ListRect() const {
++    const QRect panel = PanelRect();
++    const qreal scale = std::clamp(std::min(width() / 1024.0, height() / 768.0), 0.75, 1.35);
++    return QRect(panel.left() + static_cast<int>(24 * scale),
++                 panel.top() + static_cast<int>(126 * scale),
++                 panel.width() - static_cast<int>(48 * scale),
++                 panel.height() - static_cast<int>(202 * scale));
++}
++
++int OsdOverlay::ListRowHeight() const {
++    const qreal scale = std::clamp(std::min(width() / 1024.0, height() / 768.0), 0.75, 1.35);
++    return std::max(28, static_cast<int>(45 * scale));
++}
++
++int OsdOverlay::ListVisibleRows() const {
++    return std::max(1, ListRect().height() / ListRowHeight());
++}
++
++OsdOverlay::LayoutRect OsdOverlay::GetLayoutRect(bool top) const {
++    const auto& s = Settings::values;
++    if (top) {
++        return {s.custom_top_x.GetValue(), s.custom_top_y.GetValue(),
++                s.custom_top_width.GetValue(), s.custom_top_height.GetValue()};
++    }
++    return {s.custom_bottom_x.GetValue(), s.custom_bottom_y.GetValue(),
++            s.custom_bottom_width.GetValue(), s.custom_bottom_height.GetValue()};
++}
++
++void OsdOverlay::SetLayoutRect(bool top, const LayoutRect& rect) {
++    auto& s = Settings::values;
++    if (top) {
++        s.custom_top_x = static_cast<u16>(rect.x);
++        s.custom_top_y = static_cast<u16>(rect.y);
++        s.custom_top_width = static_cast<u16>(rect.w);
++        s.custom_top_height = static_cast<u16>(rect.h);
++    } else {
++        s.custom_bottom_x = static_cast<u16>(rect.x);
++        s.custom_bottom_y = static_cast<u16>(rect.y);
++        s.custom_bottom_width = static_cast<u16>(rect.w);
++        s.custom_bottom_height = static_cast<u16>(rect.h);
++    }
++    ApplyLayoutChange(false);
++}
++
++void OsdOverlay::ApplyLayoutChange(bool commit) {
++    repaint();
++    emit customLayoutChanged(commit);
++}
++
++void OsdOverlay::OpenLayoutEditor() {
++    m_layout_editor = true;
++    m_layout_top = true;
++    m_layout_return_selection = m_selected;
++    m_layout_stick_last = NowMs() - kLayoutStickIntervalMs;
++    Assign(Settings::values.layout_option, Settings::LayoutOption::CustomLayout);
++    BuildPages();
++    emit settingsChanged();
++    ShowMessage(Tr("正在编辑上屏", "Editing top screen"));
++}
++
++void OsdOverlay::CloseLayoutEditor() {
++    if (!m_layout_editor) {
++        return;
++    }
++    m_layout_editor = false;
++    emit customLayoutChanged(true);
++    m_current_page = kVideoPage;
++    const int row_count = static_cast<int>(m_pages[kVideoPage].rows.size());
++    m_selected = std::clamp(m_layout_return_selection, 0, std::max(0, row_count - 1));
++    m_scroll = 0;
++    ShowMessage(Tr("布局已保存", "Layout saved"));
++}
++
++void OsdOverlay::NudgeLayout(int dx, int dy) {
++    LayoutRect rect = GetLayoutRect(m_layout_top);
++    const int max_x = std::max(0, kLayoutMaxExtent - rect.w);
++    const int max_y = std::max(0, kLayoutMaxExtent - rect.h);
++    rect.x = std::clamp(rect.x + dx, 0, max_x);
++    rect.y = std::clamp(rect.y + dy, 0, max_y);
++    SetLayoutRect(m_layout_top, rect);
++}
++
++void OsdOverlay::ResizeLayout(int dw, int dh) {
++    LayoutRect rect = GetLayoutRect(m_layout_top);
++    rect.x = std::clamp(rect.x, 0, kLayoutMaxExtent - kLayoutMinWidth);
++    rect.y = std::clamp(rect.y, 0, kLayoutMaxExtent - kLayoutMinHeight);
++    rect.w = std::clamp(rect.w + dw, kLayoutMinWidth, kLayoutMaxExtent - rect.x);
++    rect.h = std::clamp(rect.h + dh, kLayoutMinHeight, kLayoutMaxExtent - rect.y);
++    SetLayoutRect(m_layout_top, rect);
++}
++
++void OsdOverlay::ResetLayout() {
++    auto& s = Settings::values;
++    s.custom_top_x = 0;
++    s.custom_top_y = 0;
++    s.custom_top_width = 800;
++    s.custom_top_height = 480;
++    s.custom_bottom_x = 240;
++    s.custom_bottom_y = 480;
++    s.custom_bottom_width = 320;
++    s.custom_bottom_height = 240;
++    ApplyLayoutChange(false);
++    ShowMessage(Tr("布局已恢复默认", "Layout reset to default"));
++}
++
++void OsdOverlay::HandleLayoutInput(Button button, bool rising, bool repeat) {
++    switch (button) {
++    case Button::Up:
++        if (rising || repeat) {
++            NudgeLayout(0, -kLayoutStep);
++        }
++        break;
++    case Button::Down:
++        if (rising || repeat) {
++            NudgeLayout(0, kLayoutStep);
++        }
++        break;
++    case Button::Left:
++        if (rising || repeat) {
++            NudgeLayout(-kLayoutStep, 0);
++        }
++        break;
++    case Button::Right:
++        if (rising || repeat) {
++            NudgeLayout(kLayoutStep, 0);
++        }
++        break;
++    case Button::X:
++        if (rising || repeat) {
++            ResizeLayout(0, -kLayoutStep);
++        }
++        break;
++    case Button::Y:
++        if (rising || repeat) {
++            ResizeLayout(0, kLayoutStep);
++        }
++        break;
++    case Button::L1:
++        if (rising || repeat) {
++            ResizeLayout(-kLayoutStep, 0);
++        }
++        break;
++    case Button::R1:
++        if (rising || repeat) {
++            ResizeLayout(kLayoutStep, 0);
++        }
++        break;
++    case Button::A:
++        if (rising) {
++            m_layout_top = !m_layout_top;
++            ShowMessage(m_layout_top ? Tr("正在编辑上屏", "Editing top screen")
++                                     : Tr("正在编辑下屏", "Editing bottom screen"));
++        }
++        break;
++    case Button::B:
++        if (rising) {
++            CloseLayoutEditor();
++        }
++        break;
++    case Button::Start:
++        if (rising) {
++            ResetLayout();
++        }
++        break;
++    default:
++        break;
++    }
++}
++
++void OsdOverlay::HandleLayoutStick(float x, float y) {
++    int dx = 0;
++    int dy = 0;
++    if (x < -0.55f) {
++        dx = -kLayoutStep;
++    } else if (x > 0.55f) {
++        dx = kLayoutStep;
++    }
++    if (y > 0.55f) {
++        dy = -kLayoutStep;
++    } else if (y < -0.55f) {
++        dy = kLayoutStep;
++    }
++    if (dx == 0 && dy == 0) {
++        return;
++    }
++    const qint64 now = NowMs();
++    if (now - m_layout_stick_last < kLayoutStickIntervalMs) {
++        return;
++    }
++    NudgeLayout(dx, dy);
++    m_layout_stick_last = now;
++}
++
++void OsdOverlay::PaintLayoutEditor(QPainter& painter) {
++    const qreal scale = std::clamp(std::min(width() / 1024.0, height() / 768.0), 0.75, 1.35);
++    const int margin = static_cast<int>(24 * scale);
++    const QColor top_color(86, 180, 255);
++    const QColor bottom_color(255, 176, 72);
++    const QColor active_color = m_layout_top ? top_color : bottom_color;
++
++    painter.fillRect(rect(), QColor(6, 10, 16, 244));
++
++    QFont title_font = QApplication::font();
++    title_font.setPixelSize(static_cast<int>(28 * scale));
++    title_font.setBold(true);
++    painter.setFont(title_font);
++    painter.setPen(QColor(245, 248, 252));
++    painter.drawText(margin, static_cast<int>(42 * scale),
++                     Tr("自定义布局", "Custom Layout"));
++
++    ReadBattery();
++    QFont small_font = QApplication::font();
++    small_font.setPixelSize(static_cast<int>(15 * scale));
++    painter.setFont(small_font);
++    QString status = QTime::currentTime().toString(QStringLiteral("HH:mm"));
++    if (m_battery >= 0) {
++        status += QStringLiteral("  %1%").arg(m_battery);
++    }
++    painter.setPen(QColor(190, 207, 220));
++    painter.drawText(width() - margin - painter.fontMetrics().horizontalAdvance(status),
++                     static_cast<int>(42 * scale), status);
++
++    const QString edit_text =
++        m_layout_top ? Tr("正在编辑上屏", "Editing top screen")
++                     : Tr("正在编辑下屏", "Editing bottom screen");
++    painter.setPen(active_color);
++    painter.drawText(margin, static_cast<int>(68 * scale), edit_text);
++    painter.setPen(QColor(151, 165, 184));
++    const int edit_width = painter.fontMetrics().horizontalAdvance(edit_text);
++    const QString game_title = painter.fontMetrics().elidedText(
++        m_game_title, Qt::ElideRight, width() - margin * 2 - edit_width - static_cast<int>(20 * scale));
++    painter.drawText(margin + edit_width + static_cast<int>(10 * scale),
++                     static_cast<int>(68 * scale), game_title);
++
++    const int header_bottom = static_cast<int>(88 * scale);
++    const int footer_top = height() - static_cast<int>(128 * scale);
++    const QRect avail(margin, header_bottom, width() - margin * 2,
++                      std::max(80, footer_top - header_bottom));
++    int display_width = avail.width();
++    int display_height = static_cast<int>(display_width * 3.0 / 4.0);
++    if (display_height > avail.height()) {
++        display_height = avail.height();
++        display_width = static_cast<int>(display_height * 4.0 / 3.0);
++    }
++    const QRect display(avail.center().x() - display_width / 2,
++                        avail.top() + (avail.height() - display_height) / 2, display_width,
++                        display_height);
++    painter.fillRect(display, QColor(2, 4, 7));
++    painter.setPen(QPen(QColor(66, 82, 101), 1.5));
++    painter.drawRect(display.adjusted(0, 0, -1, -1));
++
++    const LayoutRect top = GetLayoutRect(true);
++    const LayoutRect bottom = GetLayoutRect(false);
++    const int canvas_w = std::max({1, top.x + top.w, bottom.x + bottom.w});
++    const int canvas_h = std::max({1, top.y + top.h, bottom.y + bottom.h});
++    const qreal fit = std::min(static_cast<double>(display.width()) / canvas_w,
++                               static_cast<double>(display.height()) / canvas_h);
++    const int draw_width = std::max(1, static_cast<int>(std::lround(canvas_w * fit)));
++    const int draw_height = std::max(1, static_cast<int>(std::lround(canvas_h * fit)));
++    const QRect canvas(display.center().x() - draw_width / 2,
++                       display.center().y() - draw_height / 2, draw_width, draw_height);
++    painter.fillRect(canvas, QColor(11, 16, 24));
++    painter.setPen(QPen(QColor(54, 70, 90), 1.0));
++    painter.drawRect(canvas.adjusted(0, 0, -1, -1));
++
++    painter.setPen(QPen(QColor(50, 64, 82, 90), 1.0));
++    for (int gx = 100; gx < canvas_w; gx += 100) {
++        const int x = canvas.left() + static_cast<int>(std::lround(gx * fit));
++        painter.drawLine(x, canvas.top(), x, canvas.bottom());
++    }
++    for (int gy = 100; gy < canvas_h; gy += 100) {
++        const int y = canvas.top() + static_cast<int>(std::lround(gy * fit));
++        painter.drawLine(canvas.left(), y, canvas.right(), y);
++    }
++
++    const auto slot_rect = [&](const LayoutRect& r) {
++        return QRect(canvas.left() + static_cast<int>(std::lround(r.x * fit)),
++                     canvas.top() + static_cast<int>(std::lround(r.y * fit)),
++                     std::max(1, static_cast<int>(std::lround(r.w * fit))),
++                     std::max(1, static_cast<int>(std::lround(r.h * fit))));
++    };
++    const auto draw_slot = [&](const LayoutRect& r, bool is_top) {
++        const bool active = is_top == m_layout_top;
++        const QColor base = is_top ? top_color : bottom_color;
++        const QRect rr = slot_rect(r);
++        QColor fill = base;
++        fill.setAlpha(active ? 105 : 65);
++        painter.fillRect(rr, fill);
++        painter.setPen(QPen(base, active ? 3.0 : 1.5));
++        painter.drawRect(rr.adjusted(0, 0, -1, -1));
++        if (rr.width() < static_cast<int>(52 * scale) ||
++            rr.height() < static_cast<int>(24 * scale)) {
++            return;
++        }
++        QFont label_font = small_font;
++        label_font.setPixelSize(static_cast<int>(16 * scale));
++        label_font.setBold(true);
++        painter.setFont(label_font);
++        painter.setPen(QColor(255, 255, 255, active ? 255 : 210));
++        painter.drawText(rr.adjusted(6, 4, -6, -4), Qt::AlignLeft | Qt::AlignTop,
++                         is_top ? Tr("上屏", "Top") : Tr("下屏", "Bottom"));
++        if (rr.height() >= static_cast<int>(58 * scale)) {
++            QFont size_font = small_font;
++            size_font.setPixelSize(static_cast<int>(13 * scale));
++            painter.setFont(size_font);
++            painter.setPen(QColor(235, 242, 250, active ? 230 : 180));
++            painter.drawText(rr.adjusted(6, 4, -6, -4), Qt::AlignLeft | Qt::AlignBottom,
++                             QStringLiteral("%1 x %2").arg(r.w).arg(r.h));
++        }
++    };
++    draw_slot(top, true);
++    draw_slot(bottom, false);
++
++    painter.setPen(QPen(QColor(54, 70, 90), 1.0));
++    painter.drawLine(margin, footer_top, width() - margin, footer_top);
++
++    QFont info_font = small_font;
++    info_font.setPixelSize(static_cast<int>(18 * scale));
++    painter.setFont(info_font);
++    const auto draw_readout = [&](bool is_top, int y) {
++        const LayoutRect r = is_top ? top : bottom;
++        const bool active = is_top == m_layout_top;
++        const QColor base = is_top ? top_color : bottom_color;
++        painter.setPen(Qt::NoPen);
++        painter.setBrush(base);
++        painter.drawEllipse(QPoint(margin + static_cast<int>(5 * scale), y - static_cast<int>(6 * scale)),
++                            static_cast<int>(5 * scale), static_cast<int>(5 * scale));
++        QFont font = info_font;
++        font.setBold(active);
++        painter.setFont(font);
++        painter.setPen(active ? base : QColor(150, 164, 182));
++        painter.drawText(margin + static_cast<int>(18 * scale), y,
++                         is_top ? Tr("上屏", "Top") : Tr("下屏", "Bottom"));
++        painter.setPen(active ? QColor(240, 246, 252) : QColor(168, 181, 197));
++        painter.drawText(margin + static_cast<int>(92 * scale), y,
++                         Tr("X %1    Y %2    宽 %3    高 %4",
++                            "X %1    Y %2    W %3    H %4")
++                             .arg(r.x)
++                             .arg(r.y)
++                             .arg(r.w)
++                             .arg(r.h));
++    };
++    const int info_y = footer_top + static_cast<int>(26 * scale);
++    draw_readout(true, info_y);
++    draw_readout(false, info_y + static_cast<int>(26 * scale));
++    painter.setFont(small_font);
++    painter.setPen(QColor(132, 148, 167));
++    const double window_fit = std::min(static_cast<double>(width()) / canvas_w,
++                                       static_cast<double>(height()) / canvas_h);
++    const QString canvas_text = Tr("画布 %1 x %2    缩放 %3%",
++                                   "Canvas %1 x %2    Zoom %3%")
++                                    .arg(canvas_w)
++                                    .arg(canvas_h)
++                                    .arg(std::lround(window_fit * 100));
++    painter.drawText(width() - margin - painter.fontMetrics().horizontalAdvance(canvas_text), info_y,
++                     canvas_text);
++    if (Settings::values.swap_screen.GetValue()) {
++        const QString swap_text = Tr("已开启交换屏幕", "Screens swapped");
++        painter.setPen(bottom_color);
++        painter.drawText(width() - margin - painter.fontMetrics().horizontalAdvance(swap_text),
++                         info_y + static_cast<int>(26 * scale), swap_text);
++    }
++
++    const QString hint_move = Tr(
++        "方向键 / 摇杆：移动    L1 / R1：宽度    X / Y：高度    A：切换屏幕",
++        "D-pad / stick: move    L1 / R1: width    X / Y: height    A: switch screen");
++    const QString hint_actions = Tr(
++        "B：保存退出    Start：重置    Select：保存并继续    长按 Select：退出",
++        "B: save & exit    Start: reset    Select: save & continue    Hold Select: exit");
++    painter.setPen(QColor(145, 159, 178));
++    painter.drawText(margin, footer_top + static_cast<int>(78 * scale),
++                     painter.fontMetrics().elidedText(hint_move, Qt::ElideRight, width() - margin * 2));
++    painter.setPen(m_banner.isEmpty() ? QColor(145, 159, 178) : QColor(100, 222, 241));
++    const QString hint_text = m_banner.isEmpty() ? hint_actions : m_banner;
++    painter.drawText(margin, footer_top + static_cast<int>(102 * scale),
++                     painter.fontMetrics().elidedText(hint_text, Qt::ElideRight, width() - margin * 2));
++}
++
++void OsdOverlay::PaintFpsBadge(QPainter& painter) {
++    const qreal scale = std::clamp(std::min(width() / 1024.0, height() / 768.0), 0.75, 1.35);
++    const double fps = Core::System::GetInstance().GetLastPerfStats().game_fps;
++    const QString text = fps > 0.05 ? QStringLiteral("%1 FPS").arg(fps, 0, 'f', 0)
++                                    : QStringLiteral("-- FPS");
++
++    QFont font = QApplication::font();
++    font.setPixelSize(static_cast<int>(18 * scale));
++    font.setBold(true);
++    painter.setFont(font);
++    const int pad_x = static_cast<int>(10 * scale);
++    const int pad_y = static_cast<int>(5 * scale);
++    const int margin = static_cast<int>(12 * scale);
++    const int text_width = painter.fontMetrics().horizontalAdvance(text);
++    const int badge_width = text_width + pad_x * 2;
++    const int badge_height = painter.fontMetrics().height() + pad_y * 2;
++    const QRect badge(width() - margin - badge_width, margin, badge_width, badge_height);
++
++    QPainterPath path;
++    path.addRoundedRect(badge, static_cast<int>(8 * scale), static_cast<int>(8 * scale));
++    painter.fillPath(path, QColor(13, 18, 27, 200));
++    painter.setPen(QPen(QColor(72, 205, 231, 200), static_cast<qreal>(1.5 * scale)));
++    painter.drawPath(path);
++    painter.setPen(QColor(100, 231, 250));
++    painter.drawText(badge, Qt::AlignCenter, text);
++}
++
++void OsdOverlay::paintEvent(QPaintEvent*) {
++    QPainter painter(this);
++    painter.setRenderHint(QPainter::Antialiasing);
++    if (m_layout_editor) {
++        PaintLayoutEditor(painter);
++        return;
++    }
++    if (!m_open) {
++        if (m_show_fps) {
++            PaintFpsBadge(painter);
++        }
++        return;
++    }
++    painter.fillRect(rect(), QColor(0, 0, 0, 155));
++
++    const qreal scale = std::clamp(std::min(width() / 1024.0, height() / 768.0), 0.75, 1.35);
++    const QRect panel = PanelRect();
++    QPainterPath panel_path;
++    panel_path.addRoundedRect(panel, static_cast<int>(18 * scale), static_cast<int>(18 * scale));
++    painter.fillPath(panel_path, QColor(13, 18, 27, 246));
++    painter.setPen(QPen(QColor(72, 205, 231, 220), static_cast<qreal>(2 * scale)));
++    painter.drawPath(panel_path);
++
++    QFont title_font = QApplication::font();
++    title_font.setPixelSize(static_cast<int>(29 * scale));
++    title_font.setBold(true);
++    painter.setFont(title_font);
++    painter.setPen(QColor(245, 248, 252));
++    painter.drawText(panel.left() + static_cast<int>(28 * scale),
++                     panel.top() + static_cast<int>(43 * scale), m_pages[m_current_page].title);
++
++    QFont small_font = QApplication::font();
++    small_font.setPixelSize(static_cast<int>(15 * scale));
++    painter.setFont(small_font);
++    painter.setPen(QColor(151, 165, 184));
++    const QString subtitle = m_game_title.left(70);
++    painter.drawText(panel.left() + static_cast<int>(29 * scale),
++                     panel.top() + static_cast<int>(65 * scale),
++                     painter.fontMetrics().elidedText(subtitle, Qt::ElideRight,
++                                                      panel.width() / 2));
++
++    ReadBattery();
++    QString status = QTime::currentTime().toString(QStringLiteral("HH:mm"));
++    if (m_battery >= 0) {
++        status += QStringLiteral("  %1%").arg(m_battery);
++    }
++    painter.setPen(QColor(190, 207, 220));
++    painter.drawText(panel.right() - static_cast<int>(28 * scale) -
++                         painter.fontMetrics().horizontalAdvance(status),
++                     panel.top() + static_cast<int>(43 * scale), status);
++
++    const QStringList tabs{Tr("主菜单", "Main"), Tr("视频", "Video"), Tr("音频", "Audio"),
++                           Tr("系统", "System"), Tr("操作说明", "Controls")};
++    const int tabs_left = panel.left() + static_cast<int>(24 * scale);
++    const int tabs_top = panel.top() + static_cast<int>(80 * scale);
++    const int tab_width = (panel.width() - static_cast<int>(48 * scale)) / tabs.size();
++    QFont tab_font = small_font;
++    tab_font.setPixelSize(static_cast<int>(17 * scale));
++    tab_font.setBold(true);
++    painter.setFont(tab_font);
++    for (int i = 0; i < tabs.size(); ++i) {
++        const QRect tab(tabs_left + i * tab_width, tabs_top, tab_width - 4,
++                        static_cast<int>(38 * scale));
++        if (i == m_current_page) {
++            painter.fillRect(tab, QColor(43, 182, 207, 42));
++            painter.setPen(QColor(80, 220, 242));
++            painter.drawLine(tab.left(), tab.bottom(), tab.right(), tab.bottom());
++        } else {
++            painter.setPen(QColor(127, 143, 163));
++        }
++        painter.drawText(tab, Qt::AlignHCenter | Qt::AlignVCenter, tabs[i]);
++    }
++
++    const QRect list = ListRect();
++    const int row_height = ListRowHeight();
++    const int visible_rows = ListVisibleRows();
++    const auto& rows = m_pages[m_current_page].rows;
++    m_scroll = std::clamp(m_scroll, 0, std::max(0, static_cast<int>(rows.size()) - visible_rows));
++
++    QFont row_font = QApplication::font();
++    row_font.setPixelSize(static_cast<int>(20 * scale));
++    painter.setFont(row_font);
++    for (int visible = 0; visible < visible_rows; ++visible) {
++        const int index = m_scroll + visible;
++        if (index >= static_cast<int>(rows.size())) {
++            break;
++        }
++        const Row& row = rows[index];
++        const QRect row_rect(list.left(), list.top() + visible * row_height, list.width(), row_height - 3);
++        const bool selected = index == m_selected;
++        if (selected) {
++            QPainterPath selection_path;
++            selection_path.addRoundedRect(row_rect, static_cast<int>(8 * scale),
++                                          static_cast<int>(8 * scale));
++            painter.fillPath(selection_path, QColor(38, 185, 211, 48));
++            painter.setPen(QPen(QColor(70, 214, 237, 190), static_cast<qreal>(1.5 * scale)));
++            painter.drawPath(selection_path);
++            painter.fillRect(row_rect.left(), row_rect.top() + static_cast<int>(7 * scale),
++                             static_cast<int>(4 * scale), row_rect.height() - static_cast<int>(14 * scale),
++                             QColor(75, 221, 242));
++        }
++
++        QColor text_color = row.kind == RowKind::Info ? QColor(151, 165, 184) : QColor(231, 237, 245);
++        if (selected) {
++            text_color = QColor(255, 255, 255);
++        }
++        painter.setPen(text_color);
++        QString value;
++        if (row.kind == RowKind::Choice && !row.choices.isEmpty()) {
++            value = row.choices[row.selected];
++        } else if (row.kind == RowKind::Page) {
++            value = QStringLiteral(">");
++        }
++        const int value_width = value.isEmpty() ? 0 : painter.fontMetrics().horizontalAdvance(value) +
++                                                       static_cast<int>(18 * scale);
++        const QString label = painter.fontMetrics().elidedText(
++            row.label, Qt::ElideRight, row_rect.width() - static_cast<int>(36 * scale) - value_width);
++        painter.drawText(row_rect.left() + static_cast<int>(18 * scale), row_rect.center().y() +
++                         painter.fontMetrics().ascent() / 2 - painter.fontMetrics().descent(), label);
++        if (!value.isEmpty()) {
++            painter.setPen(selected ? QColor(100, 231, 250) : QColor(103, 205, 224));
++            painter.drawText(row_rect.right() - static_cast<int>(16 * scale) -
++                                 painter.fontMetrics().horizontalAdvance(value),
++                             row_rect.center().y() + painter.fontMetrics().ascent() / 2 -
++                                 painter.fontMetrics().descent(),
++                             value);
++        }
++    }
++
++    const QRect footer = panel.adjusted(static_cast<int>(24 * scale), 0,
++                                        -static_cast<int>(24 * scale), -static_cast<int>(14 * scale));
++    painter.setFont(small_font);
++    QString hint = m_banner;
++    if (hint.isEmpty() && m_selected < static_cast<int>(rows.size())) {
++        hint = rows[m_selected].hint;
++    }
++    painter.setPen(hint.isEmpty() ? QColor(132, 148, 167) : QColor(100, 222, 241));
++    const QString hint_text = painter.fontMetrics().elidedText(hint, Qt::ElideRight, footer.width());
++    painter.drawText(footer.left(), panel.bottom() - static_cast<int>(53 * scale), hint_text);
++    painter.setPen(QColor(145, 159, 178));
++    const QString controls = Tr(
++        "方向键 / 摇杆：导航    L1 / R1：翻页    左 / 右：调整    A：确认    B：返回    "
++        "Select：菜单",
++        "D-pad / stick: navigate    L1 / R1: page    Left / Right: adjust    A: confirm    "
++        "B: back    Select: menu");
++    painter.drawText(footer.left(), panel.bottom() - static_cast<int>(29 * scale),
++                     painter.fontMetrics().elidedText(controls, Qt::ElideRight, footer.width()));
++}
++
++bool OsdOverlay::eventFilter(QObject* watched, QEvent* event) {
++    if (watched == parentWidget() && event->type() == QEvent::Resize) {
++        setGeometry(parentWidget()->rect());
++        if (m_open || (m_show_fps && isVisible())) {
++            raise();
++        }
++    }
++    return QWidget::eventFilter(watched, event);
++}
+diff --git a/src/citra_qt/osd_overlay.h b/src/citra_qt/osd_overlay.h
+new file mode 100644
+index 000000000..81607b034
+--- /dev/null
++++ b/src/citra_qt/osd_overlay.h
+@@ -0,0 +1,197 @@
++// Copyright 2026 Azahar Emulator Project
++// Licensed under GPLv3 or any later version
++// Refer to the license.txt file included.
++
++#pragma once
++
++#include <array>
++#include <chrono>
++#include <functional>
++#include <memory>
++#include <utility>
++#include <vector>
++#include <QStringList>
++#include <QWidget>
++#include "core/frontend/input.h"
++
++class QPainter;
++class QTimer;
++class EvdevGamepad;
++
++namespace Settings {
++template <typename Type, bool ranged>
++class SwitchableSetting;
++}
++
++class OsdOverlay final : public QWidget {
++    Q_OBJECT
++
++public:
++    explicit OsdOverlay(QWidget* parent, const QString& game_title, bool per_game_active);
++    ~OsdOverlay() override;
++
++    void SetPerGameOverride(bool active);
++    void PreparePerGameOverride();
++    void Shutdown();
++
++    static QStringList AvailableBackgroundImages();
++    static QString LoadBackgroundImage();
++    static void SaveBackgroundImage(const QString& path);
++
++public slots:
++    void ShowMessage(const QString& message);
++
++signals:
++    void pauseRequested();
++    void resumeRequested();
++    void saveStateRequested(int slot);
++    void loadStateRequested(int slot);
++    void restartRequested();
++    void exitRequested();
++    void settingsChanged();
++    void customLayoutChanged(bool commit);
++    void overrideToggleRequested();
++    void backgroundImageChanged(const QString& path);
++
++protected:
++    void paintEvent(QPaintEvent* event) override;
++    bool eventFilter(QObject* watched, QEvent* event) override;
++
++private:
++    enum class RowKind { Action, Choice, Page, Info };
++    enum class Language { Chinese, English };
++    enum class Button {
++        Select,
++        Up,
++        Down,
++        Left,
++        Right,
++        A,
++        B,
++        X,
++        Y,
++        L1,
++        R1,
++        Start,
++        Count,
++    };
++
++    struct Row {
++        RowKind kind = RowKind::Info;
++        QString label;
++        QString hint;
++        QStringList choices;
++        int selected = 0;
++        int page = 0;
++        std::function<void()> activate;
++        std::function<void(int)> change;
++    };
++
++    struct Page {
++        QString title;
++        std::vector<Row> rows;
++    };
++
++    void BuildPages();
++    QString Tr(const char* zh, const char* en) const;
++    void SetLanguage(Language language);
++    void SetShowFps(bool enabled);
++    void PaintFpsBadge(QPainter& painter);
++    void AddAction(Page& page, const QString& label, const QString& hint,
++                   std::function<void()> activate);
++    void AddInfo(Page& page, const QString& label, const QString& hint = {});
++    void AddPageRow(Page& page, const QString& label, const QString& hint, int target);
++    void AddChoice(Page& page, const QString& label, const QString& hint,
++                   const QStringList& choices, int selected, std::function<void(int)> change);
++
++    template <typename Type, bool ranged>
++    void AddChoice(Page& page, const QString& label, const QString& hint,
++                   Settings::SwitchableSetting<Type, ranged>& setting,
++                   const std::vector<std::pair<QString, Type>>& choices);
++
++    template <typename Type, bool ranged>
++    void AddToggle(Page& page, const QString& label, const QString& hint,
++                   Settings::SwitchableSetting<Type, ranged>& setting);
++
++    template <typename Type, bool ranged>
++    void Assign(Settings::SwitchableSetting<Type, ranged>& setting, const Type& value);
++
++    template <typename Type, bool ranged>
++    void Snapshot(Settings::SwitchableSetting<Type, ranged>& setting);
++
++    void CreateInputDevices();
++    void PollInput();
++    void HandleButton(Button button, bool down, bool was_down, qint64 now);
++    void OpenMenu();
++    void RequestResume(Button button);
++    void FinishResume();
++    void MoveSelection(int delta);
++    void ChangeChoice(int delta);
++    void ActivateSelected();
++    void OpenPage(int page);
++    void GoBack();
++    void SwitchPage(int delta);
++    void ReadBattery();
++    QRect PanelRect() const;
++    QRect ListRect() const;
++    int ListRowHeight() const;
++    int ListVisibleRows() const;
++
++    struct LayoutRect {
++        int x = 0;
++        int y = 0;
++        int w = 0;
++        int h = 0;
++    };
++
++    void OpenLayoutEditor();
++    void CloseLayoutEditor();
++    void HandleLayoutInput(Button button, bool rising, bool repeat);
++    void HandleLayoutStick(float x, float y);
++    void NudgeLayout(int dx, int dy);
++    void ResizeLayout(int dw, int dh);
++    void ResetLayout();
++    LayoutRect GetLayoutRect(bool top) const;
++    void SetLayoutRect(bool top, const LayoutRect& rect);
++    void ApplyLayoutChange(bool commit);
++    void PaintLayoutEditor(QPainter& painter);
++
++    std::vector<Page> m_pages;
++    int m_current_page = 0;
++    int m_previous_page = 0;
++    int m_previous_selection = 0;
++    int m_selected = 0;
++    int m_scroll = 0;
++    int m_slot = 1;
++    Language m_language = Language::Chinese;
++    bool m_per_game_active;
++    bool m_open = false;
++    bool m_resume_pending = false;
++    bool m_layout_editor = false;
++    bool m_show_fps = false;
++    bool m_exiting = false;
++    bool m_layout_top = true;
++    int m_layout_return_selection = 0;
++    qint64 m_layout_stick_last = 0;
++    Button m_resume_button = Button::Select;
++    bool m_select_long_fired = false;
++    bool m_shutdown = false;
++    qint64 m_select_pressed_at = 0;
++    QString m_game_title;
++    QString m_banner;
++    int m_battery = -1;
++    qint64 m_last_battery_read = 0;
++    qint64 m_last_fps_paint = 0;
++
++    std::shared_ptr<EvdevGamepad> m_gamepad;
++    std::array<std::unique_ptr<Input::ButtonDevice>, static_cast<size_t>(Button::Count)> m_buttons;
++    std::array<bool, static_cast<size_t>(Button::Count)> m_button_down{};
++    std::array<qint64, static_cast<size_t>(Button::Count)> m_button_pressed_at{};
++    std::array<qint64, static_cast<size_t>(Button::Count)> m_button_last_repeat{};
++    std::array<quint32, static_cast<size_t>(Button::Count)> m_last_press_count{};
++    std::unique_ptr<Input::AnalogDevice> m_stick;
++    float m_stick_x = 0.0f;
++    float m_stick_y = 0.0f;
++    QTimer* m_timer = nullptr;
++    QTimer* m_banner_timer = nullptr;
++};
+diff --git a/src/citra_qt/util/graphics_device_info.cpp b/src/citra_qt/util/graphics_device_info.cpp
+index f8921c56f..d51b56fff 100644
+--- a/src/citra_qt/util/graphics_device_info.cpp
++++ b/src/citra_qt/util/graphics_device_info.cpp
+@@ -33,6 +33,10 @@ QString GetOpenGLRenderer() {
+ #ifdef ENABLE_VULKAN
+ std::vector<QString> GetVulkanPhysicalDevices() {
+     std::vector<QString> result;
++    // The temporary headless instance re-initializes the process-wide Vulkan-Hpp dispatcher with
++    // its own instance/device; surface entry points end up null because the headless instance does
++    // not enable VK_KHR_surface. Preserve the dispatcher of a running renderer across the query.
++    const auto saved_dispatcher = VULKAN_HPP_DEFAULT_DISPATCHER;
+     try {
+         Vulkan::Instance instance{};
+         const auto physical_devices = instance.GetPhysicalDevices();
+@@ -44,6 +48,7 @@ std::vector<QString> GetVulkanPhysicalDevices() {
+     } catch (const std::runtime_error& err) {
+         LOG_ERROR(Frontend, "Error occured while querying for physical devices: {}", err.what());
+     }
++    VULKAN_HPP_DEFAULT_DISPATCHER = saved_dispatcher;
+ 
+     return result;
+ }
+diff --git a/src/core/frontend/framebuffer_layout.cpp b/src/core/frontend/framebuffer_layout.cpp
+index 2c823a53b..eac9bc6a9 100644
+--- a/src/core/frontend/framebuffer_layout.cpp
++++ b/src/core/frontend/framebuffer_layout.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include <algorithm>
+ #include <cmath>
+ 
+ #include "common/assert.h"
+@@ -403,10 +404,30 @@ FramebufferLayout CustomFrameLayout(u32 width, u32 height, bool is_swapped, bool
+                                   ? Settings::values.custom_portrait_bottom_height.GetValue()
+                                   : Settings::values.custom_bottom_height.GetValue();
+ 
+-    Common::Rectangle<u32> top_screen{top_x, top_y, (u32)(top_x + top_width),
+-                                      (u32)(top_y + top_height)};
+-    Common::Rectangle<u32> bot_screen{bottom_x, bottom_y, (u32)(bottom_x + bottom_width),
+-                                      (u32)(bottom_y + bottom_height)};
++    const u32 canvas_width = std::max<u32>(
++        {1, static_cast<u32>(top_x) + top_width, static_cast<u32>(bottom_x) + bottom_width});
++    const u32 canvas_height = std::max<u32>(
++        {1, static_cast<u32>(top_y) + top_height, static_cast<u32>(bottom_y) + bottom_height});
++
++    // Custom coordinates describe a virtual canvas; scale it to fit the framebuffer, centered,
++    // so the composition is never clipped on screens smaller than the canvas. The resolution
++    // scale path passes the canvas extents as the framebuffer size, which keeps scaling at 1:1.
++    const double scale = std::min(static_cast<double>(width) / canvas_width,
++                                  static_cast<double>(height) / canvas_height);
++    const double offset_x = (static_cast<double>(width) - canvas_width * scale) / 2.0;
++    const double offset_y = (static_cast<double>(height) - canvas_height * scale) / 2.0;
++    const auto map_rect = [&](u16 x, u16 y, u16 w, u16 h) {
++        const auto map_coord = [](double value, u32 limit) {
++            return static_cast<u32>(
++                std::clamp<double>(std::lround(value), 0.0, static_cast<double>(limit)));
++        };
++        return Common::Rectangle<u32>{map_coord(offset_x + x * scale, width),
++                                      map_coord(offset_y + y * scale, height),
++                                      map_coord(offset_x + (x + w) * scale, width),
++                                      map_coord(offset_y + (y + h) * scale, height)};
++    };
++    Common::Rectangle<u32> top_screen = map_rect(top_x, top_y, top_width, top_height);
++    Common::Rectangle<u32> bot_screen = map_rect(bottom_x, bottom_y, bottom_width, bottom_height);
+ 
+     if (is_swapped) {
+         res.top_screen = bot_screen;
+diff --git a/src/video_core/renderer_base.cpp b/src/video_core/renderer_base.cpp
+index ae9f38d5a..c56e3fa2b 100644
+--- a/src/video_core/renderer_base.cpp
++++ b/src/video_core/renderer_base.cpp
+@@ -93,4 +93,16 @@ void RendererBase::RequestScreenshot(void* data, std::function<void(bool)> callb
+     settings.screenshot_framebuffer_layout = layout;
+     settings.screenshot_requested = true;
+ }
++
++void RendererBase::SetBackgroundImage(std::vector<u8> rgba, u32 width, u32 height) {
++    std::scoped_lock lock{background_image_mutex};
++    background_image.rgba = std::move(rgba);
++    background_image.width = width;
++    background_image.height = height;
++    ++background_image_version;
++}
++
++void RendererBase::ClearBackgroundImage() {
++    SetBackgroundImage({}, 0, 0);
++}
+ } // namespace VideoCore
+diff --git a/src/video_core/renderer_base.h b/src/video_core/renderer_base.h
+index 48d25f451..5a3113e3a 100644
+--- a/src/video_core/renderer_base.h
++++ b/src/video_core/renderer_base.h
+@@ -4,6 +4,8 @@
+ 
+ #pragma once
+ 
++#include <mutex>
++#include <vector>
+ #include "common/common_types.h"
+ #include "core/frontend/framebuffer_layout.h"
+ #include "video_core/rasterizer_interface.h"
+@@ -24,6 +26,12 @@ enum class ScreenId : u32 {
+     Bottom,
+ };
+ 
++struct BackgroundImage {
++    std::vector<u8> rgba;
++    u32 width = 0;
++    u32 height = 0;
++};
++
+ struct RendererSettings {
+     // Screenshot
+     std::atomic_bool screenshot_requested{false};
+@@ -107,6 +115,10 @@ public:
+     void RequestScreenshot(void* data, std::function<void(bool)> callback,
+                            const Layout::FramebufferLayout& layout);
+ 
++    /// Sets the opaque RGBA8 image drawn behind the emulated screens, empty clears it
++    void SetBackgroundImage(std::vector<u8> rgba, u32 width, u32 height);
++    void ClearBackgroundImage();
++
+ protected:
+     /// Waits until the GPU is at most one game frame behind the emulation.
+     /// Called on VBlanks where the guest application submits a frame.
+@@ -117,6 +129,10 @@ protected:
+     Frontend::EmuWindow& render_window;    /// Reference to the render window handle.
+     Frontend::EmuWindow* secondary_window; /// Reference to the secondary render window handle.
+ 
++    std::mutex background_image_mutex;
++    BackgroundImage background_image;  ///< Guarded by background_image_mutex.
++    u64 background_image_version = 0;  ///< Bumped whenever background_image changes.
++
+ protected:
+     f32 current_fps = 0.0f; /// Current framerate, should be set by the renderer
+     u64 current_frame = 0;  /// Current frame, should be set by the renderer
+diff --git a/src/video_core/renderer_opengl/renderer_opengl.cpp b/src/video_core/renderer_opengl/renderer_opengl.cpp
+index 8244a83fa..bdc82cb64 100644
+--- a/src/video_core/renderer_opengl/renderer_opengl.cpp
++++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
+@@ -721,6 +721,7 @@ void RendererOpenGL::DrawScreens(const Layout::FramebufferLayout& layout, bool f
+     }
+ 
+     glUniform1i(uniform_layer, 0);
++    DrawBackground(layout, stereo_single_screen);
+     if (!Settings::values.swap_screen.GetValue()) {
+         DrawTopScreen(layout, top_screen);
+         glUniform1i(uniform_layer, 0);
+@@ -744,6 +745,102 @@ void RendererOpenGL::DrawScreens(const Layout::FramebufferLayout& layout, bool f
+     ResetSecondLayerOpacity();
+ }
+ 
++void RendererOpenGL::DrawBackground(const Layout::FramebufferLayout& layout,
++                                    bool stereo_single_screen) {
++    {
++        std::scoped_lock lock{background_image_mutex};
++        if (background_image_version != background_texture_version) {
++            background_texture_version = background_image_version;
++            if (!background_texture.handle) {
++                background_texture.Create();
++            }
++
++            background_texture_width = background_image.width;
++            background_texture_height = background_image.height;
++            if (background_image.rgba.empty() || background_texture_width == 0 ||
++                background_texture_height == 0) {
++                background_texture_width = 0;
++                background_texture_height = 0;
++            } else {
++                state.texture_units[0].texture_2d = background_texture.handle;
++                state.Apply();
++
++                glActiveTexture(GL_TEXTURE0);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, background_texture_width,
++                             background_texture_height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
++                             background_image.rgba.data());
++
++                state.texture_units[0].texture_2d = 0;
++                state.Apply();
++            }
++        }
++    }
++
++    if (background_texture_width == 0 || background_texture_height == 0 || layout.width == 0 ||
++        layout.height == 0) {
++        return;
++    }
++
++    // Fill the framebuffer and crop the image to the window aspect ratio.
++    const double dst_aspect = static_cast<double>(layout.width) / layout.height;
++    const double img_aspect =
++        static_cast<double>(background_texture_width) / background_texture_height;
++    float u0 = 0.0f;
++    float u1 = 1.0f;
++    float v0 = 0.0f;
++    float v1 = 1.0f;
++    if (img_aspect > dst_aspect) {
++        const auto margin = static_cast<float>((1.0 - dst_aspect / img_aspect) / 2.0);
++        u0 = margin;
++        u1 = 1.0f - margin;
++    } else {
++        const auto margin = static_cast<float>((1.0 - img_aspect / dst_aspect) / 2.0);
++        v0 = margin;
++        v1 = 1.0f - margin;
++    }
++
++    // QImage rows start at the top, which OpenGL stores at v=0.
++    const auto width = static_cast<float>(layout.width);
++    const auto height = static_cast<float>(layout.height);
++    const std::array<ScreenRectVertex, 4> vertices{{
++        ScreenRectVertex(0.0f, 0.0f, u0, v0),
++        ScreenRectVertex(width, 0.0f, u1, v0),
++        ScreenRectVertex(0.0f, height, u0, v1),
++        ScreenRectVertex(width, height, u1, v1),
++    }};
++
++    const GLuint sampler = samplers[1].handle;
++    glUniform4f(uniform_i_resolution, static_cast<float>(background_texture_width),
++                static_cast<float>(background_texture_height),
++                1.0f / static_cast<float>(background_texture_width),
++                1.0f / static_cast<float>(background_texture_height));
++    glUniform4f(uniform_o_resolution, height, width, 1.0f / height, 1.0f / width);
++    glUniform1i(uniform_layer, 0);
++    state.texture_units[0].texture_2d = background_texture.handle;
++    state.texture_units[0].sampler = sampler;
++    if (stereo_single_screen) {
++        state.texture_units[1].texture_2d = background_texture.handle;
++        state.texture_units[1].sampler = sampler;
++    }
++    state.Apply();
++
++    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices.data());
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++
++    state.texture_units[0].texture_2d = 0;
++    state.texture_units[0].sampler = 0;
++    if (stereo_single_screen) {
++        state.texture_units[1].texture_2d = 0;
++        state.texture_units[1].sampler = 0;
++    }
++    state.Apply();
++}
++
+ void RendererOpenGL::ApplySecondLayerOpacity(float opacity) {
+     state.blend.src_rgb_func = GL_CONSTANT_ALPHA;
+     state.blend.src_a_func = GL_CONSTANT_ALPHA;
+diff --git a/src/video_core/renderer_opengl/renderer_opengl.h b/src/video_core/renderer_opengl/renderer_opengl.h
+index 23a051381..2ddfeb26c 100644
+--- a/src/video_core/renderer_opengl/renderer_opengl.h
++++ b/src/video_core/renderer_opengl/renderer_opengl.h
+@@ -66,6 +66,7 @@ private:
+                                      const Pica::FramebufferConfig& framebuffer,
+                                      const Pica::ColorFill& color_fill);
+     void DrawScreens(const Layout::FramebufferLayout& layout, bool flipped);
++    void DrawBackground(const Layout::FramebufferLayout& layout, bool stereo_single_screen);
+     void ApplySecondLayerOpacity(float opacity = 1.0f);
+     void ResetSecondLayerOpacity();
+     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
+@@ -93,6 +94,10 @@ private:
+     OGLBuffer vertex_buffer;
+     OGLProgram shader;
+     OGLFramebuffer screenshot_framebuffer;
++    OGLTexture background_texture;
++    u64 background_texture_version = 0;
++    u32 background_texture_width = 0;
++    u32 background_texture_height = 0;
+     std::array<OGLSampler, 2> samplers;
+ 
+     // Display information for top and bottom screens respectively
