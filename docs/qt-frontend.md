@@ -72,7 +72,7 @@ Renderer_GraphicsAPI: OpenGL
 
 启动器不再固定 `[Renderer] graphics_api`：OSD 视频页「图形接口」可切换 OpenGL / Vulkan（写全局 `qt-config.ini`，同时写 `graphics_api\default=false`，否则 `default=true` 会把值强制回默认；重启游戏生效）。Vulkan 依赖 libvulkan + 默认 ICD `rk_vk.json`（libmali G52）和 `/opt/vita3k/wsi` 的隐式 WSI 层，启动器自动注入 `VK_ADD_IMPLICIT_LAYER_PATH=/opt/vita3k/wsi`；两条路径均已在 AISLPC AIS 上进入游戏并完成 OSD 反复开关、翻页验证，默认仍为 OpenGL。
 
-同一页还有「Vulkan 驱动」，可在 `libmali` / `malisx2` 间切换，选择写入 `config/azahar-emu/osd.ini` 的 `[vulkan] driver`（与背景图片设置共用该文件）。启动器读取后只在 `malisx2` 时注入 `VK_DRIVER_FILES`，优先 `/opt/malisx2-0.6.1/malisx2.json`，其次 `/opt/malisx2/malisx2.json`；未安装时 OSD 该行只显示「仅 libmali」，启动器回退系统 ICD 并在日志告警。`libmali` 不设该变量。malisx2 0.6.1 已在实机上以 Vulkan 进入游戏并完成 OSD 开关、翻页与退出；其 API 为 Vulkan 1.1、仅实现 ARMSX2 调用集且历史实测比 libmali 慢 13–20%，因此默认仍用 libmali。
+同一页还有「Vulkan 驱动」，可在 `libmali` / `malisx2` 间切换，选择写入 `config/azahar-emu/osd.ini` 的 `[vulkan] driver`（与背景图片设置共用该文件）。启动器读取后只在 `malisx2` 时注入 `VK_DRIVER_FILES`，优先 `/opt/malisx2-0.6.1/malisx2.json`，其次 `/opt/malisx2/malisx2.json`；未安装时 OSD 该行只显示「仅 libmali」，启动器回退系统 ICD 并在日志告警。`libmali` 不设该变量。设备现装 malisx2 0.7.0（driverInfo `v1.r44p1-malisx2.0.7.0.s20012a6ffd44`，Mali-G52 上报 apiVersion 1.1.368）；0.6.1 时期已在实机上以 Vulkan 进入游戏并完成 OSD 开关、翻页与退出，当时实测比 libmali 慢 13–20%，现在主线候选用 0.7.0 约 58.8 FPS。切换驱动或升级 malisx2 后要清 `shaders/vulkan/pipeline/*.bin`。
 
 Vulkan 下 OSD 只有首次打开能上屏是 Qt 6.8 Wayland 的问题：全屏 WSI 子表面遮挡主窗口后，Weston 不再回主窗口的 frame callback，Qt 6.8 超时（100 ms）后把主窗口标记为 inexposed；OSD 子表面的 `isExposed()` 取父窗口状态，因此重开时不再收到 expose，`QWidget` 不绘制、表面不 attach。启动器设置 `QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=0` 关闭该超时后问题消失（该变量由 `QWaylandWindow` 构造函数读取，`0` 表示不启动超时定时器）。
 
@@ -236,5 +236,5 @@ dArkOS4RK3562 的 `rootfs/usr/local/bin/azahar.sh` 是唯一的 ES 入口，支�
 - 实体手柄的 ABXY 方位、手感、方向键、摇杆和扳机仍需人工确认；实体长按 Select 退出尚未人工验证。
 - OSD 其他设置保存（模拟速度已验证）、每游戏覆盖删除/重建、Restart 确认需继续实机验证。
 - 实际听感与音量。
-- Vulkan 长时间运行的性能与稳定性；malisx2 仅验证了进游戏与 OSD，未进入关卡测帧率。
+- Vulkan 长时间运行的性能与稳定性：malisx2 0.7.0 已跑通约 58.8 FPS（马里奥赛车7，约 3 分钟）；0 帧卡顿未做长测。
 - ES 前端选择器的实际按键导航需在掌机上人工确认；设备配置和命令链已验证。

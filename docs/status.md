@@ -34,7 +34,7 @@
 | 设备启动 | 经 `azahar.sh azahar-qt` 启动《马里奥赛车7 汉化版》，内部日志版本 `b354888`，OpenGL ES 3.2 / Mali-G52，DSP/存档初始化；约 95 秒后实体 Select+Start 退出，ES/音频恢复 |
 | 显示 | NGP45HT 4.3 英寸 1024×768，Wayland + Weston kiosk |
 | 渲染 | OpenGL ES 3.2，ARM / Mali-G52；Vulkan（libmali / malisx2 ICD）可选 |
-| 图形接口 | OSD 视频页「图形接口」可切 OpenGL / Vulkan（全局配置，重启游戏生效）；Vulkan 经 `/opt/vita3k/wsi` 隐式 WSI 层实机进游戏，OSD 反复开关、翻页正常；另有「Vulkan 驱动」可在 libmali / malisx2 间切换，malisx2 0.6.1 实机跑通进游戏与 OSD 操作；默认 OpenGL + libmali |
+| 图形接口 | OSD 视频页「图形接口」可切 OpenGL / Vulkan（全局配置，重启游戏生效）；Vulkan 经 `/opt/vita3k/wsi` 隐式 WSI 层实机进游戏，OSD 反复开关、翻页正常；另有「Vulkan 驱动」可在 libmali / malisx2 间切换（malisx2 0.6.1 时跑通进游戏与 OSD 操作，现为 0.7.0）；历史默认 OpenGL + libmali，主线候选用每游戏 Vulkan + malisx2 0.7.0 |
 | 声音 | ALSA PCM `RUNNING`，`Playback Path=SPK` |
 | OSD | 原生 Wayland 子表面叠在 GL 画面上，界面支持简体中文 / English（系统页切换，写入 `osd.ini` 持久化）；短按 Select 反复开关、长按退出、方向高亮跟手、游戏画面不闪；L1/R1（及 X/Y）切换 主菜单/视频/音频/系统/操作说明 页；Video 页含可视化自定义布局编辑器、「模拟速度」百分比（25% / 50% / 100%（原生）/ 不限速）和「显示帧率」开关（关闭菜单后右上角 FPS 角标，500 ms 刷新）；自动菜单操作触发读档并成功恢复；Exit 确认后结束独立会话并恢复 ES |
 | 自定义布局 | 编辑器可拖动/缩放 TOP/BOTTOM 双屏矩形：D-pad 或摇杆移动、L1/R1 调宽、X/Y 调高、A 切屏、Start 重置、B 保存；布局为全局一套，B 时写入 `[Layout] custom_*` 并即时应用；画布超出 1024×768 时自动等比缩放居中，双屏完整显示 |
@@ -55,7 +55,7 @@
 关键实现：
 
 - `device/azahar-qt.sh` 通过 transient systemd service 停 ES、起 `/opt/vita3k/weston`，再以 `ark` 运行 Azahar。
-- Vulkan 驱动选择：OSD 视频页「Vulkan 驱动」写 `config/azahar-emu/osd.ini` 的 `[vulkan] driver`（`libmali` / `malisx2`，与背景图片共用该文件）。启动器读取后仅在 malisx2 时注入 `VK_DRIVER_FILES`，优先 `/opt/malisx2-0.6.1/malisx2.json`、其次 `/opt/malisx2/malisx2.json`，都缺失则回退系统 ICD 并告警；libmali 不设该变量，走 `/usr/share/vulkan/icd.d/rk_vk.json`。未安装 malisx2 时该行只显示「仅 libmali」。malisx2 0.6.1（Vulkan 1.1，driverInfo `v1.r44p1-malisx2.0.6.1`）用于验证驱动切换，默认仍 libmali。
+- Vulkan 驱动选择：OSD 视频页「Vulkan 驱动」写 `config/azahar-emu/osd.ini` 的 `[vulkan] driver`（`libmali` / `malisx2`，与背景图片共用该文件）。启动器读取后仅在 malisx2 时注入 `VK_DRIVER_FILES`，优先 `/opt/malisx2-0.6.1/malisx2.json`、其次 `/opt/malisx2/malisx2.json`，都缺失则回退系统 ICD 并告警；libmali 不设该变量，走 `/usr/share/vulkan/icd.d/rk_vk.json`。未安装 malisx2 时该行只显示「仅 libmali」。设备现装 malisx2 **0.7.0**（`/opt/malisx2/libvulkan_malisx2.so` SHA256 `da775a58…`，driverInfo `v1.r44p1-malisx2.0.7.0.s20012a6ffd44`，Mali-G52 上报 apiVersion 1.1.368，与 0.6.2 相同）；`/opt/malisx2-0.6.1` 已不存在，0.6.2 备份在 `/home/ark/malisx2-0.6.2-backup-20261209`。0.6.1（Vulkan 1.1）曾用于验证驱动切换。
 - 图形接口切换：核心设置 `Settings::values.graphics_api`（Software=0 / OpenGL=1 / Vulkan=2）。OSD 写全局 `qt-config.ini` 时必须同时写 `graphics_api\default=false`，否则 `default=true` 会在加载时强制回默认值；每游戏覆盖走 `graphics_api\use_global`。启动器不再固定 OpenGL，只负责注入 Vulkan 运行环境：libvulkan + 默认 ICD `rk_vk.json`（libmali G52，可用上述「Vulkan 驱动」覆盖）和 `VK_ADD_IMPLICIT_LAYER_PATH=/opt/vita3k/wsi`（vita3k 的 WSI 是隐式层，`VK_LAYER_PATH` 枚举不到）。`GetVulkanPhysicalDevices()` 在查询前后保存/恢复 Vulkan-Hpp 默认 dispatcher，否则 headless `Vulkan::Instance` 会改写全局 dispatcher，之后 `Swapchain::SetPresentMode` 崩溃。
 - Qt 6.8 Wayland 的 OSD 重开：全屏 WSI 子表面遮挡主窗口后，Weston 不再回主窗口的 frame callback；Qt 6.8 100 ms 超时后把主窗口置为 inexposed（`QWaylandWindow::isExposed()` 对子表面取父窗口状态），之后 OSD 子表面 `show()` 不再收到 expose，表现为 Vulkan 下 OSD 只有第一次打开能上屏。启动器设置 `QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=0` 禁用该超时，Vulkan / OpenGL 各连续 3 轮开关与翻页均正常。
 - dArkOS4RK3562 的 `azahar.sh` 在 ES 的 Qt 分支复用 `azahar-dec.sh`，并把 `AZAHAR_USER_DIR` 指向 Qt 的 `share/azahar-emu`，避免解密包装把 NAND/SDMC 写到 RetroArch 目录；核心分支解密后通过 `AZAHAR_MODE=core` 回到 `azahar.sh` 启动 RetroArch。
@@ -91,7 +91,7 @@
 - 线程级监控：100 ms 遍历全部线程的版本自身占约 27% CPU，已弃用；改为 250 ms 只采样 EmuThread / VulkanWorker / VulkanPresent / FSUSER_Worker / mali-cmar 等关键线程。首轮未捕获 ≥0.4 s 的 EmuThread 停顿，仍需在实机游玩时继续观察。
 - 着色器缓存文件在游玩过程中持续追加（21:40、21:43、21:45），说明仍在不断遇到新着色器；`async_shader_compilation` 原为关闭，新管线首次出现时会在渲染队列里同步 `WaitDone()`，是首要嫌疑。已把 `custom/0004000000137E00.ini` 覆盖为 `async_shader_compilation=true`（`use_global=false`），**需退出重进游戏生效**，待实机验证。
 - 启动日志有 QtWayland 警告「Non-blocking swap buffers not supported… may also cause the event loop to freeze」；FPS 角标每 500 ms 重绘子表面，是否与卡顿相关，可用关闭 `show_fps` 对比。
-- 当前会话实际为 libmali；`osd.ini` 已设 `malisx2`，下次启动才切换。验证卡顿时应固定驱动，避免混淆变量。
+- （历史）当时会话实际为 libmali，`osd.ini` 已设 `malisx2`，下次启动才切换。现已固定 malisx2 0.7.0；验证卡顿时应固定驱动，避免混淆变量。
 
 ## 经过的弯路
 
@@ -157,6 +157,7 @@ scripts/fix-gcc-compat.py              gcc 比 clang 严格的三处等价改写
 - 不移植：`000`（GammaOS 128 文件基座）与依赖它的 `015/018/020`；`010/021/023/024/026/005` 已被上游吸收；`011/016/027` 是 libretro 专用；`012` 由我们的流式存档替代；`025/029` 上游已实现
 - 构建：`scripts/build-azahar-rf-fwd.sh`（产物 `out/azahar-rf-fwd-arm64-9399f27`，SHA256 `1449ee8aa04ffa4a6fcded3af7b4d8364c7bf1a7be41103b148a76d5e7fbcc13`，39 MB，GLIBC 2.38，NEEDED 与主线一致）
 - 实机（2026-12-09，malisx2 0.6.2）：8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高；平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C（2126.2 性能版 87.5–94.5% / 0.89–1.25 GB / 61.7°C）
+- 实机（2026-12-09，malisx2 **0.7.0**）：升级驱动并清空管线缓存后《马里奥赛车7》约 58.8 FPS（`ReportGpuTime` 300 VBlanks/5.1 s）、GPU 25% 占用、4.33 ms/VBlank；约 3 分钟内 RSS 995→1007 MB 平稳、温度 61–62°C、进程 CPU 约 46%，无崩溃
 - libmali 也能稳定运行；**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV（2026-12-09 的两次崩溃都是混用缓存导致）
 - 设备 `/opt/azahar/azahar-qt` 已是该候选（SHA `1449ee8a…`）。设备上的 2126.2/2127.1 副本已清理，回退靠宿主产物：2126.2 性能版在 dArkOS4RK3562 工作区 `rootfs/opt/azahar/azahar-qt`（SHA `5b3511…`，也可用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1` 重编），2127.1 修复版在宿主 `~/darkos-build/out/azahar-qt-arm64-2127.1`（`e823ab08…`），候选在 `~/darkos-build/out/azahar-rf-fwd-arm64-9399f27`
 - 设备 `/usr/local/bin/azahar.sh` 已无 `azahar-rf` 分支，RF 测试槽位已清理；测试时用 `/opt/azahar-rf/run.sh` 直接启动

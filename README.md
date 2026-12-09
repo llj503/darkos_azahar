@@ -20,7 +20,7 @@ Azahar（Nintendo 3DS）在 dArkOS / RK3562 上的移植记录与构建脚本。
 - OSD 界面支持简体中文 / English：系统页「界面语言」即时切换，写入 `osd.ini` 的 `[ui] language`，退出重启游戏后仍保持
 - FPS 显示：Video 页「显示帧率」开关写入 `osd.ini` 的 `[ui] show_fps`；开启后返回游戏时右上角常驻半透明角标，每 500 ms 刷新，菜单打开（暂停）时自动隐藏，重启游戏后自动恢复
 - per-core 配置 `config/Azahar/Azahar.cfg`：让 RetroArch 只对 Azahar 用 Vulkan，不需要 `--appendconfig` 包装
-- Vulkan ICD 默认选 libmali（不是 malisx2）：Azahar 在 malisx2 上慢 13–20%；OSD 视频页「Vulkan 驱动」可在 libmali/malisx2 间切换，2026-11 用 malisx2 0.6.1 实机跑通 Vulkan 进游戏与 OSD 操作
+- Vulkan 驱动：OSD 视频页「Vulkan 驱动」可在 libmali/malisx2 间切换。2026-11 用 malisx2 0.6.1 验证时 Azahar 比 libmali 慢 13–20%，当时默认 libmali；2026-12-09 起设备装 **malisx2 0.7.0**（driverInfo `v1.r44p1-malisx2.0.7.0.s20012a6ffd44`，Mali-G52 上报 apiVersion 1.1.368，与 0.6.2 相同），主线候选在它上面约 58.8 FPS。切换驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`
 
 Qt 路线剩余人工体验项，详见 [docs/status.md](docs/status.md)。
 
@@ -81,7 +81,7 @@ scripts/build-azahar-qt.sh build
 
 该模式还会应用 Mii/applet 开关和 `scripts/fix-gcc-compat.py`；`patches/core/012` 已覆盖流式存档，脚本会跳过 streaming-savestate 补丁。
 
-**2026-12-09 起主线改用 9399f27 向前移植候选**（设备 `/opt/azahar/azahar-qt` 已是它）：`scripts/build-azahar-rf-fwd.sh` 在上游 master `9399f27` 上叠加现有 Qt 补丁、gcc/mali 修正、`patches/core/034`（ARM null descriptors）和 `patches/rf-fwd/`（framebuffer 延迟销毁 + 上传环 128 MiB）。实机 malisx2 0.6.2 下 8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高（平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C）。libmali 也能稳定运行，但**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV。2126.2 性能版（`AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`）仍是回退路径，2127.1 为历史构建。
+**2026-12-09 起主线改用 9399f27 向前移植候选**（设备 `/opt/azahar/azahar-qt` 已是它）：`scripts/build-azahar-rf-fwd.sh` 在上游 master `9399f27` 上叠加现有 Qt 补丁、gcc/mali 修正、`patches/core/034`（ARM null descriptors）和 `patches/rf-fwd/`（framebuffer 延迟销毁 + 上传环 128 MiB）。实机 malisx2 0.6.2 下 8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高（平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C）；升级到 malisx2 0.7.0 后约 58.8 FPS（300 VBlanks/5.1 s）、GPU 25% 占用、RSS 约 1.0 GB、61–62°C。libmali 也能稳定运行，但**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV。2126.2 性能版（`AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`）仍是回退路径，2127.1 为历史构建。
 
 ## 构建（libretro 核心）
 
