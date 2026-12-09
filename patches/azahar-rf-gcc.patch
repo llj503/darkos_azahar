@@ -1,0 +1,51 @@
+diff --git a/src/video_core/pica/pica_core.cpp b/src/video_core/pica/pica_core.cpp
+index 212ba3f..c15db9c 100644
+--- a/src/video_core/pica/pica_core.cpp
++++ b/src/video_core/pica/pica_core.cpp
+@@ -1630,9 +1630,9 @@ const PicaCore::UniformsThatMatter* PicaCore::FloatUniformsThatMatter() {
+             const bool inverted = opcode.EffectiveOpCode() == OpCode::Id::MADI;
+             const Source s1 = source(instr.mad.GetSrc1(inverted), 0);
+             const Source s2 = source(instr.mad.GetSrc2(inverted),
+-                                     inverted ? 0 : instr.mad.address_register_index);
++                                     inverted ? 0 : static_cast<u32>(instr.mad.address_register_index));
+             const Source s3 = source(instr.mad.GetSrc3(inverted),
+-                                     inverted ? instr.mad.address_register_index : 0);
++                                     inverted ? static_cast<u32>(instr.mad.address_register_index) : 0);
+             const std::array<u32, 4> pick1 = {static_cast<u32>(swizzle.src1_selector_0.Value()),
+                                               static_cast<u32>(swizzle.src1_selector_1.Value()),
+                                               static_cast<u32>(swizzle.src1_selector_2.Value()),
+@@ -1666,9 +1666,9 @@ const PicaCore::UniformsThatMatter* PicaCore::FloatUniformsThatMatter() {
+         const SwizzlePattern swizzle = {swizzles[instr.common.operand_desc_id]};
+         const bool inverted = (opcode.GetInfo().subtype & OpCode::Info::SrcInversed) != 0;
+         const Source s1 = source(instr.common.GetSrc1(inverted),
+-                                 inverted ? 0 : instr.common.address_register_index);
++                                 inverted ? 0 : static_cast<u32>(instr.common.address_register_index));
+         const Source s2 = source(instr.common.GetSrc2(inverted),
+-                                 inverted ? instr.common.address_register_index : 0);
++                                 inverted ? static_cast<u32>(instr.common.address_register_index) : 0);
+         const std::array<u32, 4> pick1 = {static_cast<u32>(swizzle.src1_selector_0.Value()),
+                                           static_cast<u32>(swizzle.src1_selector_1.Value()),
+                                           static_cast<u32>(swizzle.src1_selector_2.Value()),
+diff --git a/src/video_core/renderer_vulkan/vk_instance.cpp b/src/video_core/renderer_vulkan/vk_instance.cpp
+index a51f721..308ca60 100644
+--- a/src/video_core/renderer_vulkan/vk_instance.cpp
++++ b/src/video_core/renderer_vulkan/vk_instance.cpp
+@@ -634,15 +634,15 @@ bool Instance::CreateDevice() {
+                 .sampleRateShading = features.sampleRateShading,
+                 .logicOp = features.logicOp,
+                 .samplerAnisotropy = features.samplerAnisotropy,
+-                .fragmentStoresAndAtomics = features.fragmentStoresAndAtomics,
+-                .shaderStorageImageMultisample = features.shaderStorageImageMultisample,
+-                .shaderClipDistance = features.shaderClipDistance,
+                 // ETC1 textures kept in their blocks (Instance::GetEtcBlockTraits)
+                 .textureCompressionETC2 = features.textureCompressionETC2,
+ #ifdef CITRA_ENABLE_TRACE_MARKERS
+                 // Measuring: how often the pixels of a render pass are shaded (GpuPassMeter)
+                 .pipelineStatisticsQuery = features.pipelineStatisticsQuery,
+ #endif
++                .fragmentStoresAndAtomics = features.fragmentStoresAndAtomics,
++                .shaderStorageImageMultisample = features.shaderStorageImageMultisample,
++                .shaderClipDistance = features.shaderClipDistance,
+             },
+         },
+         vk::PhysicalDevicePortabilitySubsetFeaturesKHR{},

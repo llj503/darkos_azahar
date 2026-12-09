@@ -35,10 +35,14 @@ docs/azahar-nano-osd.md       # azahar-nano 的 OSD 菜单结构分析
 device/                        # 设备文件：azahar-qt.sh（Weston 启动器，安装为 /opt/azahar/run.sh）
 patches/core/                  # 2126.2 的 31 个核心/渲染性能补丁（性能构建模式）
 patches/rf-fwd/                # 9399f27 向前移植的 Mali Vulkan 补丁（019 framebuffer 延迟销毁 + 028 上传环 128 MiB）
+patches/azahar-rf-darkos.patch # azahar-rf 的 Qt/GLES/流式存档/OSD 合并补丁
+patches/azahar-rf-gcc.patch   # azahar-rf 的 gcc 兼容修正
+patches/azahar-rf-mali.patch  # azahar-rf 的 Mali GLSL 修正
 patches/qt/2126.2/             # 2126.2 的 Qt 补丁（wayland/流式存档/OSD/Mii）
 patches/qt/2127.1/             # 2127.1 的 Qt 补丁（wayland/流式存档/OSD）
 scripts/fix-gcc-compat.py     # 2126.2 性能模式的 gcc 兼容改写
 scripts/build-azahar-rf-fwd.sh # 9399f27 向前移植候选（当前主线）的构建脚本
+scripts/build-azahar-rf.sh    # 纯 azahar-rf（不带 Mali Vulkan 修复）的构建脚本
 scripts/ns-chroot.sh          # 免 root 的 trixie chroot（用户命名空间）
 scripts/build-azahar-qt.sh    # 交叉编译 Qt 前端（2127.1 默认；2126.2 性能模式可选）
 scripts/make-azahar-qt-bundle.sh  # 连同 Qt 运行库打成设备运行包
