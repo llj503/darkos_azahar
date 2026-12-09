@@ -1,0 +1,143 @@
+diff --git a/src/video_core/renderer_vulkan/vk_texture_runtime.cpp b/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
+index 64256c2..ec0afd6 100644
+--- a/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
+@@ -229,7 +229,10 @@ vk::ImageSubresourceRange MakeSubresourceRange(vk::ImageAspectFlags aspect, u32
+     };
+ }
+ 
+-constexpr u64 UPLOAD_BUFFER_SIZE = 512_MiB;
++// dArkOS: 128 MiB, not 512. Mali's driver backs the whole ring with RAM from the start and it
++// cannot be swapped; one upload is a guest texture at native size (4 MiB at most) or a custom
++// texture, and a full ring waits for the GPU's older reads, it does not fail.
++constexpr u64 UPLOAD_BUFFER_SIZE = 128_MiB;
+ constexpr u64 DOWNLOAD_BUFFER_SIZE = 16_MiB;
+ 
+ /// The colour format a plain image of a depth format's size is measured with, see
+@@ -487,7 +490,16 @@ TextureRuntime::TextureRuntime(const Instance& instance, Scheduler& scheduler,
+                            ? instance.GetEtcBlockTraits()
+                            : nullptr} {}
+ 
+-TextureRuntime::~TextureRuntime() = default;
++TextureRuntime::~TextureRuntime() {
++    if (retired_framebuffers.empty()) {
++        return;
++    }
++    const auto device = instance.GetDevice();
++    for (const auto& entry : retired_framebuffers) {
++        device.destroyFramebuffer(entry.first);
++    }
++    retired_framebuffers.clear();
++}
+ 
+ VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
+     StreamBuffer& buffer = upload ? upload_buffer : download_buffer;
+@@ -522,8 +534,12 @@ void TextureRuntime::Retire(Handle&& handle) {
+     retired.emplace_back(std::move(handle), GetResourceTick());
+ }
+ 
++void TextureRuntime::RetireFramebuffer(vk::Framebuffer framebuffer) {
++    retired_framebuffers.emplace_back(framebuffer, GetResourceTick());
++}
++
+ void TextureRuntime::FreeRetired() {
+-    if (retired.empty()) {
++    if (retired.empty() && retired_framebuffers.empty()) {
+         return;
+     }
+     // As for the surfaces the cache has sentenced: one used in a tick the GPU has not finished
+@@ -536,6 +552,20 @@ void TextureRuntime::FreeRetired() {
+         }
+     }
+     std::erase_if(retired, [free_tick](const auto& entry) { return free_tick > entry.second; });
++    if (retired_framebuffers.empty()) {
++        return;
++    }
++    // A framebuffer the cache dropped may still be referenced by render passes the scheduler has
++    // not recorded or the GPU has not run: destroying it at once crashed the driver on the worker
++    // thread inside the next pass that used it.
++    const auto device = instance.GetDevice();
++    for (auto& [framebuffer, last_used_tick] : retired_framebuffers) {
++        if (free_tick > last_used_tick) {
++            device.destroyFramebuffer(framebuffer);
++        }
++    }
++    std::erase_if(retired_framebuffers,
++                  [free_tick](const auto& entry) { return free_tick > entry.second; });
+ }
+ 
+ void TextureRuntime::NoteStorageUse(PAddr addr, u32 width, u32 height, bool r32_view) {
+@@ -3596,7 +3626,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
+ 
+ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferParams& params,
+                          Surface* color, Surface* depth)
+-    : VideoCore::FramebufferParams{params}, instance{runtime.GetInstance()},
++    : VideoCore::FramebufferParams{params}, instance{runtime.GetInstance()}, runtime{&runtime},
+       scale{color ? color->Scaling() : (depth ? depth->Scaling() : VideoCore::SurfaceScale{})},
+       sample_count{color ? color->sample_count : (depth ? depth->sample_count : u8(1u))} {
+     auto& renderpass_cache = runtime.GetRenderpassCache();
+@@ -3673,7 +3703,15 @@ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferPa
+ }
+ 
+ Framebuffer::~Framebuffer() {
+-    if (framebuffer) {
++    if (!framebuffer) {
++        return;
++    }
++    // A framebuffer dropped by the cache may still be referenced by render passes the scheduler
++    // has not recorded or the GPU has not run: destroying it here crashed the driver on the
++    // worker thread inside the next pass that used it.
++    if (runtime) {
++        runtime->RetireFramebuffer(framebuffer);
++    } else {
+         instance.GetDevice().destroyFramebuffer(framebuffer);
+     }
+ }
+diff --git a/src/video_core/renderer_vulkan/vk_texture_runtime.h b/src/video_core/renderer_vulkan/vk_texture_runtime.h
+index 5cc67f2..113e2a4 100644
+--- a/src/video_core/renderer_vulkan/vk_texture_runtime.h
++++ b/src/video_core/renderer_vulkan/vk_texture_runtime.h
+@@ -176,6 +176,10 @@ public:
+     /// Destroys the retired images the GPU is done with. Called once a frame.
+     void FreeRetired();
+ 
++    /// Takes a framebuffer the rasterizer cache dropped while render passes recorded with it may
++    /// still be on their way to the GPU. It is destroyed by FreeRetired once the GPU is past them.
++    void RetireFramebuffer(vk::Framebuffer framebuffer);
++
+     /// What a surface's images are asked for beyond being drawn to and sampled: nothing, to be
+     /// written as storage images in their own format (the output of a conversion done in a
+     /// compute shader), or that and to be viewed as R32 (a shadow map)
+@@ -362,6 +366,8 @@ private:
+     const FormatTraits* etc_block_traits{};
+     /// Replaced images and the tick they were last used in, see Retire
+     std::vector<std::pair<Handle, u64>> retired;
++    /// Framebuffers the cache dropped and the tick they were last used in, see RetireFramebuffer
++    std::vector<std::pair<vk::Framebuffer, u64>> retired_framebuffers;
+     /// For BlitAveraged: an image with all its levels that a picture is halved down in, level
+     /// by level, and the small images a picture gets its final size in, by that size (a few)
+     Handle average_pyramid{instance};
+@@ -819,6 +825,7 @@ public:
+ 
+     Framebuffer(Framebuffer&& other) noexcept
+         : VideoCore::FramebufferParams(std::move(other)), instance(other.instance),
++          runtime(std::exchange(other.runtime, nullptr)),
+           images(std::exchange(other.images, {})),
+           image_views(std::exchange(other.image_views, {})),
+           framebuffer(std::exchange(other.framebuffer, VK_NULL_HANDLE)),
+@@ -833,6 +840,7 @@ public:
+ 
+     Framebuffer& operator=(Framebuffer&& other) noexcept {
+         VideoCore::FramebufferParams::operator=(std::move(other));
++        runtime = std::exchange(other.runtime, nullptr);
+         images = std::exchange(other.images, {});
+         image_views = std::exchange(other.image_views, {});
+         framebuffer = std::exchange(other.framebuffer, VK_NULL_HANDLE);
+@@ -893,6 +901,7 @@ public:
+ 
+ private:
+     const Instance& instance;
++    TextureRuntime* runtime = nullptr;
+     // Color, Depth, ColorMSAA, DepthMSAA
+     std::array<vk::Image, 4> images{};
+     std::array<vk::ImageView, 4> image_views{};

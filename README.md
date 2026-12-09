@@ -34,9 +34,11 @@ docs/gcc-compat.md            # gcc 兼容记录（2126.2 核心；2127.1 Qt 无
 docs/azahar-nano-osd.md       # azahar-nano 的 OSD 菜单结构分析
 device/                        # 设备文件：azahar-qt.sh（Weston 启动器，安装为 /opt/azahar/run.sh）
 patches/core/                  # 2126.2 的 31 个核心/渲染性能补丁（性能构建模式）
+patches/rf-fwd/                # 9399f27 向前移植的 Mali Vulkan 补丁（019 framebuffer 延迟销毁 + 028 上传环 128 MiB）
 patches/qt/2126.2/             # 2126.2 的 Qt 补丁（wayland/流式存档/OSD/Mii）
 patches/qt/2127.1/             # 2127.1 的 Qt 补丁（wayland/流式存档/OSD）
 scripts/fix-gcc-compat.py     # 2126.2 性能模式的 gcc 兼容改写
+scripts/build-azahar-rf-fwd.sh # 9399f27 向前移植候选（当前主线）的构建脚本
 scripts/ns-chroot.sh          # 免 root 的 trixie chroot（用户命名空间）
 scripts/build-azahar-qt.sh    # 交叉编译 Qt 前端（2127.1 默认；2126.2 性能模式可选）
 scripts/make-azahar-qt-bundle.sh  # 连同 Qt 运行库打成设备运行包
@@ -74,6 +76,8 @@ scripts/build-azahar-qt.sh build
 ```
 
 该模式还会应用 Mii/applet 开关和 `scripts/fix-gcc-compat.py`；`patches/core/012` 已覆盖流式存档，脚本会跳过 streaming-savestate 补丁。
+
+**2026-12-09 起主线改用 9399f27 向前移植候选**（设备 `/opt/azahar/azahar-qt` 已是它）：`scripts/build-azahar-rf-fwd.sh` 在上游 master `9399f27` 上叠加现有 Qt 补丁、gcc/mali 修正、`patches/core/034`（ARM null descriptors）和 `patches/rf-fwd/`（framebuffer 延迟销毁 + 上传环 128 MiB）。实机 malisx2 0.6.2 下 8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高（平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C）。libmali 也能稳定运行，但**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV。2126.2 性能版（`AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`）仍是回退路径，2127.1 为历史构建。
 
 ## 构建（libretro 核心）
 

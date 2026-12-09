@@ -1,6 +1,6 @@
-# 移植现状（2026-12-07）
+# 移植现状（2026-12-09）
 
-设备：主线 Qt 前端已在 **NGP45HT**（4.3 英寸 1024×768，RK3562，Debian 13 trixie，glibc 2.41，Mali G52）实机验证；早期功能验证在 AISLPC AIS 上完成。Qt 前端固定 **Azahar 2127.1**（2026-12-07 从 2126.2 升级），libretro 核心仍为 2126.2、暂缓。`/home/ark/.config/.DEVICE` 仍保留旧的 `RG52MINI` 值，设备树型号为 `NGP45HT`。
+设备：主线 Qt 前端已在 **NGP45HT**（4.3 英寸 1024×768，RK3562，Debian 13 trixie，glibc 2.41，Mali G52）实机验证；早期功能验证在 AISLPC AIS 上完成。**2026-12-09 起主线 Qt 前端是 9399f27 向前移植候选（见 E 节）**；2127.1 与 2126.2 性能版为历史/回退构建，libretro 核心仍为 2126.2、暂缓。`/home/ark/.config/.DEVICE` 仍保留旧的 `RG52MINI` 值，设备树型号为 `NGP45HT`。
 
 ## A. libretro 核心（暂缓）
 
@@ -147,3 +147,17 @@ scripts/fix-gcc-compat.py              gcc 比 clang 严格的三处等价改写
 2. **不限帧**：`frame_limit=0` 配 `async_presentation` 让帧间隔不齐。60 Hz 面板上补默认 100。
 
 两项修好后手感正常。
+
+## E. 向前移植 9399f27（2026-12-09，当前主线）
+
+上游 master `9399f27` 比 2127.1 多 136 个提交（帧节奏/卡顿跟踪、后台管线、per-screen/半分辨率 target、纹理与显存流量、surface recycling、skip duplicate frames、命令列表复用等），但它在 NGP45HT 的 libmali Vulkan 上会 SIGSEGV。向前移植的做法：
+
+- 基线：`rfandango/azahar-rf` experimental@`9399f27`（与上游 master 同一提交）
+- 叠加：`patches/azahar-rf-gcc.patch`、`patches/azahar-rf-mali.patch`、`patches/core/azahar-patch-034-no-null-descriptors-on-arm.patch`、`patches/rf-fwd/azahar-rf-fwd-mali-vulkan.patch`（019 framebuffer 延迟销毁 + 028 上传环 128 MiB）、`patches/azahar-rf-darkos.patch`（Qt/GLES/流式存档/OSD）
+- 不移植：`000`（GammaOS 128 文件基座）与依赖它的 `015/018/020`；`010/021/023/024/026/005` 已被上游吸收；`011/016/027` 是 libretro 专用；`012` 由我们的流式存档替代；`025/029` 上游已实现
+- 构建：`scripts/build-azahar-rf-fwd.sh`（产物 `out/azahar-rf-fwd-arm64-9399f27`，SHA256 `1449ee8aa04ffa4a6fcded3af7b4d8364c7bf1a7be41103b148a76d5e7fbcc13`，39 MB，GLIBC 2.38，NEEDED 与主线一致）
+- 实机（2026-12-09，malisx2 0.6.2）：8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高；平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C（2126.2 性能版 87.5–94.5% / 0.89–1.25 GB / 61.7°C）
+- libmali 也能稳定运行；**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV（2026-12-09 的两次崩溃都是混用缓存导致）
+- 设备 `/opt/azahar/azahar-qt` 已是该候选；2126.2 性能版备份在 `/home/ark/azahar-qt-2126.2-performance.bin`，2127.1 修复版在 `/opt/azahar-2127.1-fixed`
+- 设备 `/usr/local/bin/azahar.sh` 已无 `azahar-rf` 分支，RF 测试槽位已清理；测试时用 `/opt/azahar-rf/run.sh` 直接启动
+- 遗留：9399f27 默认每 5 秒输出一次 `ReportGpuTime`（带每 draw/pass 计数），CPU/温度高于 2126.2 性能版；如需可加补丁关闭后复测
