@@ -158,6 +158,6 @@ scripts/fix-gcc-compat.py              gcc 比 clang 严格的三处等价改写
 - 构建：`scripts/build-azahar-rf-fwd.sh`（产物 `out/azahar-rf-fwd-arm64-9399f27`，SHA256 `1449ee8aa04ffa4a6fcded3af7b4d8364c7bf1a7be41103b148a76d5e7fbcc13`，39 MB，GLIBC 2.38，NEEDED 与主线一致）
 - 实机（2026-12-09，malisx2 0.6.2）：8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高；平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C（2126.2 性能版 87.5–94.5% / 0.89–1.25 GB / 61.7°C）
 - libmali 也能稳定运行；**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV（2026-12-09 的两次崩溃都是混用缓存导致）
-- 设备 `/opt/azahar/azahar-qt` 已是该候选；2126.2 性能版备份在 `/home/ark/azahar-qt-2126.2-performance.bin`，2127.1 修复版在 `/opt/azahar-2127.1-fixed`
+- 设备 `/opt/azahar/azahar-qt` 已是该候选（SHA `1449ee8a…`）。设备上的 2126.2/2127.1 副本已清理，回退靠宿主产物：2126.2 性能版在 dArkOS4RK3562 工作区 `rootfs/opt/azahar/azahar-qt`（SHA `5b3511…`，也可用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1` 重编），2127.1 修复版在宿主 `~/darkos-build/out/azahar-qt-arm64-2127.1`（`e823ab08…`），候选在 `~/darkos-build/out/azahar-rf-fwd-arm64-9399f27`
 - 设备 `/usr/local/bin/azahar.sh` 已无 `azahar-rf` 分支，RF 测试槽位已清理；测试时用 `/opt/azahar-rf/run.sh` 直接启动
 - 遗留：9399f27 默认每 5 秒输出一次 `ReportGpuTime`（带每 draw/pass 计数），CPU/温度高于 2126.2 性能版；如需可加补丁关闭后复测
