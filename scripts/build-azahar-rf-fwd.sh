@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 交叉编译 azahar-rf 向前移植候选（rfandango/azahar-rf experimental@9399f27）：
-# 上游 master 9399f27 + Qt/GLES/流式存档/OSD 补丁 + gcc/mali 修正
+# 交叉编译 azahar-rf 向前移植候选（rfandango/azahar-rf experimental@9399f2793）：
+# RF experimental 头提交 9399f2793（上游 11eceda5 + 136 个 RF 提交，不是上游 master；
+# 9399f27 是它的 7 位缩写）+ Qt/GLES/流式存档/OSD 补丁 + gcc/mali 修正
 # + 仍需要的 Mali Vulkan 补丁（034 ARM null descriptors、019 framebuffer 延迟销毁、
 # 028 上传环 128 MiB）。
 # 与 build-azahar-rf.sh 的区别：后者只打 Qt 补丁，不带 Mali Vulkan 修复，libmali Vulkan 会崩。

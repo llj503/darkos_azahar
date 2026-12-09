@@ -1,6 +1,6 @@
 # 移植现状（2026-12-09）
 
-设备：主线 Qt 前端已在 **NGP45HT**（4.3 英寸 1024×768，RK3562，Debian 13 trixie，glibc 2.41，Mali G52）实机验证；早期功能验证在 AISLPC AIS 上完成。**2026-12-09 起主线 Qt 前端是 9399f27 向前移植候选（见 E 节）**；2127.1 与 2126.2 性能版为历史/回退构建，libretro 核心仍为 2126.2、暂缓。`/home/ark/.config/.DEVICE` 仍保留旧的 `RG52MINI` 值，设备树型号为 `NGP45HT`。
+设备：主线 Qt 前端已在 **NGP45HT**（4.3 英寸 1024×768，RK3562，Debian 13 trixie，glibc 2.41，Mali G52）实机验证；早期功能验证在 AISLPC AIS 上完成。**2026-12-09 起主线 Qt 前端是 azahar-rf experimental `9399f2793` 候选（见 E 节）**；2127.1 与 2126.2 性能版为历史/回退构建，libretro 核心仍为 2126.2、暂缓。`/home/ark/.config/.DEVICE` 仍保留旧的 `RG52MINI` 值，设备树型号为 `NGP45HT`。
 
 ## A. libretro 核心（暂缓）
 
@@ -148,13 +148,14 @@ scripts/fix-gcc-compat.py              gcc 比 clang 严格的三处等价改写
 
 两项修好后手感正常。
 
-## E. 向前移植 9399f27（2026-12-09，当前主线）
+## E. azahar-rf experimental 9399f2793 候选（2026-12-09，当前主线）
 
-上游 master `9399f27` 比 2127.1 多 136 个提交（帧节奏/卡顿跟踪、后台管线、per-screen/半分辨率 target、纹理与显存流量、surface recycling、skip duplicate frames、命令列表复用等），但它在 NGP45HT 的 libmali Vulkan 上会 SIGSEGV。向前移植的做法：
+`rfandango/azahar-rf` 的 `experimental` 分支比 2127.1 多 136 个提交（帧节奏/卡顿跟踪、后台管线、per-screen/半分辨率 target、纹理与显存流量、surface recycling、skip duplicate frames、命令列表复用等），但它在 NGP45HT 的 libmali Vulkan 上会 SIGSEGV。**基线不是上游 master**：`experimental` = 上游 `11eceda5`（2026-11-12）+ 136 个 RF 提交，头提交 `9399f27933`（tag/release `9399f2793`，2026-12-06；`9399f27` 只是它的 7 位缩写）；上游 master 现为 `56bf53da`（2026-12-08），这些 RF 提交尚未合并（`compare/master...9399f27933` 为 diverged，ahead 136）。向前移植的做法：
 
-- 基线：`rfandango/azahar-rf` experimental@`9399f27`（与上游 master 同一提交）
+- 基线：`rfandango/azahar-rf` experimental@`9399f2793`（= 上游 `11eceda5` + 136 个 RF 提交；azahar-rf release `9399f2793` 就是这个提交）
 - 叠加：`patches/azahar-rf-gcc.patch`、`patches/azahar-rf-mali.patch`、`patches/core/azahar-patch-034-no-null-descriptors-on-arm.patch`、`patches/rf-fwd/azahar-rf-fwd-mali-vulkan.patch`（019 framebuffer 延迟销毁 + 028 上传环 128 MiB）、`patches/azahar-rf-darkos.patch`（Qt/GLES/流式存档/OSD）
 - 不移植：`000`（GammaOS 128 文件基座）与依赖它的 `015/018/020`；`010/021/023/024/026/005` 已被上游吸收；`011/016/027` 是 libretro 专用；`012` 由我们的流式存档替代；`025/029` 上游已实现
+- 基线自带的提速（release `9399f2793` 相对上一版 `8fc2a9ac5` 的 21 个提交，全部已在候选里）：`2ac1ae82` + dynarmic 子模块 `4eddc54c→2522a8b0`（`a32_direct_translator.cpp` 循环回跳内联）让 recompiled 的内存拷贝/填充/扫描循环周期数大核约 −40%、小核约 −15%（RK3562 是 4×A53 小核，属小核档）；`414db592` 仿真线程按任意时钟切片/自切换/锁移交（`GetTicksRemaining` 改用 `GetInstructionTicksLeft()`、`jit->Run()` 返回 halt 位）让仿真线程工作量 −15~21%（官方骁龙 865 数据）；`c85ba08a` + `950b0c5a` per-screen scale / half-scale target（MM3D 下屏不再按一半分辨率绘制、帧 GPU 时间约减半）；`7998f6ed` + `01064e25` 16:9 不再挤压下屏绘制；`2af594c4` Vulkan texture pack 纹理不再变黑。Android 专属、Qt 侧用不到：`bundled_mods` 的 60/120 FPS 与 16:9 add-on（SM3DL `0004000000053F00`、MM3D `0004000000125500`、MK7 美版 Rev 1 `0004000000030800`，我们的汉化版是 `000400000008B400`）、内置 Turnip v51、NCE 沙箱（`9399f279`）、`3804680e` Game Card Read Timing 的设置界面。升级后每个游戏要重建一次着色器
 - 构建：`scripts/build-azahar-rf-fwd.sh`（产物 `out/azahar-rf-fwd-arm64-9399f27`，SHA256 `1449ee8aa04ffa4a6fcded3af7b4d8364c7bf1a7be41103b148a76d5e7fbcc13`，39 MB，GLIBC 2.38，NEEDED 与主线一致）
 - 实机（2026-12-09，malisx2 0.6.2）：8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高；平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C（2126.2 性能版 87.5–94.5% / 0.89–1.25 GB / 61.7°C）
 - 实机（2026-12-09，malisx2 **0.7.0**）：升级驱动并清空管线缓存后《马里奥赛车7》约 58.8 FPS（`ReportGpuTime` 300 VBlanks/5.1 s）、GPU 25% 占用、4.33 ms/VBlank；约 3 分钟内 RSS 995→1007 MB 平稳、温度 61–62°C、进程 CPU 约 46%，无崩溃

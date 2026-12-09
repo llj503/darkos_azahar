@@ -81,7 +81,7 @@ scripts/build-azahar-qt.sh build
 
 该模式还会应用 Mii/applet 开关和 `scripts/fix-gcc-compat.py`；`patches/core/012` 已覆盖流式存档，脚本会跳过 streaming-savestate 补丁。
 
-**2026-12-09 起主线改用 9399f27 向前移植候选**（设备 `/opt/azahar/azahar-qt` 已是它）：`scripts/build-azahar-rf-fwd.sh` 在上游 master `9399f27` 上叠加现有 Qt 补丁、gcc/mali 修正、`patches/core/034`（ARM null descriptors）和 `patches/rf-fwd/`（framebuffer 延迟销毁 + 上传环 128 MiB）。实机 malisx2 0.6.2 下 8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高（平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C）；升级到 malisx2 0.7.0 后约 58.8 FPS（300 VBlanks/5.1 s）、GPU 25% 占用、RSS 约 1.0 GB、61–62°C。libmali 也能稳定运行，但**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV。2126.2 性能版（`AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`）仍是回退路径，2127.1 为历史构建。
+**2026-12-09 起主线改用 9399f27 向前移植候选**（设备 `/opt/azahar/azahar-qt` 已是它）：`scripts/build-azahar-rf-fwd.sh` 在 `rfandango/azahar-rf` experimental 头提交 `9399f2793`（上游 `11eceda5` + 136 个 RF 提交，**不是上游 master**；`9399f27` 只是它的 7 位缩写，上游 master 现为 `56bf53da` 且尚未合并这些提交）上叠加现有 Qt 补丁、gcc/mali 修正、`patches/core/034`（ARM null descriptors）和 `patches/rf-fwd/`（framebuffer 延迟销毁 + 上传环 128 MiB）。基线即 azahar-rf release `9399f2793`，相对上一版 `8fc2a9ac5` 的 21 个提交全部包含：recompiler 的内存拷贝/填充/扫描循环周期数大核约 −40%、小核约 −15%（dynarmic `2522a8b0`）、仿真线程工作量 −15~21%、per-screen/half-scale target 与 16:9 不再挤压下屏；内置 60/120 FPS mods、Turnip v51 与 NCE 沙箱只在 Android 前端，Qt 侧用不到。实机 malisx2 0.6.2 下 8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高（平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C）；升级到 malisx2 0.7.0 后约 58.8 FPS（300 VBlanks/5.1 s）、GPU 25% 占用、RSS 约 1.0 GB、61–62°C。libmali 也能稳定运行，但**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV。2126.2 性能版（`AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`）仍是回退路径，2127.1 为历史构建。
 
 ## 构建（libretro 核心）
 

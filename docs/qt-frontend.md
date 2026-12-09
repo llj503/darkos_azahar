@@ -20,7 +20,7 @@ scripts/make-azahar-qt-bundle.sh repack   # 库已取好，只重新算闭包并
 - 构建脚本自动应用 Wayland/GLES、流式存档和 OSD 三个补丁；2127.1 版补丁位于 `patches/qt/2127.1/`（2126.2 原补丁保留在 `patches/qt/2126.2/`），只在 `citra_qt.h` 有一个 include 冲突（`<set>` 与 `<string>` 都保留）。
 - 2127.1 新增的 `ENABLE_FFMPEG` 默认开启系统 FFmpeg；设备不使用影片播放，构建固定 `-DENABLE_FFMPEG=OFF`，避免把整套编解码库拉进运行包。
 - 2126.2 的 31 个核心/渲染性能补丁仍在 `patches/core/`，与 2127.1 不兼容（000 在 2127.1 的 dynarmic 上失败）；默认 2127.1 不套用。需要原性能构建时，在干净 2126.2 源码树上用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1`，脚本会追加 Mii/applet 和 `scripts/fix-gcc-compat.py`，并跳过与核心 012 重复的 streaming-savestate 补丁。
-- **2026-12-09 起主线是 9399f27 向前移植候选**：`scripts/build-azahar-rf-fwd.sh build`（产物 `out/azahar-rf-fwd-arm64-9399f27`，SHA256 `1449ee8aa04ffa4a6fcded3af7b4d8364c7bf1a7be41103b148a76d5e7fbcc13`，39 MB，GLIBC 2.38）。它在 9399f27 上叠加 gcc/mali 修正、`patches/core/034`、`patches/rf-fwd/`（019 framebuffer 延迟销毁 + 028 上传环 128 MiB）和 Qt 补丁；补丁取舍与实测见 docs/status.md 的 E 节。切换 Vulkan 驱动或升级 malisx2 后要清 `shaders/vulkan/pipeline/*.bin`。
+- **2026-12-09 起主线是 azahar-rf experimental `9399f2793` 候选**：`scripts/build-azahar-rf-fwd.sh build`（产物 `out/azahar-rf-fwd-arm64-9399f27`，SHA256 `1449ee8aa04ffa4a6fcded3af7b4d8364c7bf1a7be41103b148a76d5e7fbcc13`，39 MB，GLIBC 2.38）。基线是 `rfandango/azahar-rf` experimental 头提交 `9399f2793`（上游 `11eceda5` + 136 个 RF 提交，**不是上游 master**；`9399f27` 是它的 7 位缩写，上游 master 现为 `56bf53da` 且未合并这些提交），在其上叠加 gcc/mali 修正、`patches/core/034`、`patches/rf-fwd/`（019 framebuffer 延迟销毁 + 028 上传环 128 MiB）和 Qt 补丁；基线自带的提速（recompiler 内存循环、仿真线程调度、per-screen/half-scale target、16:9）与补丁取舍、实测见 docs/status.md 的 E 节。切换 Vulkan 驱动或升级 malisx2 后要清 `shaders/vulkan/pipeline/*.bin`。
 - `make-azahar-qt-bundle.sh`：从二进制和 Qt 插件计算 NEEDED 闭包；有解析不到的库时直接失败，不生成缺库包。
 
 正式二进制（2127.1）：
