@@ -80,7 +80,7 @@ index 3ccf774..351cb29 100644
      return true;
  }
 diff --git a/src/citra_qt/citra_qt.cpp b/src/citra_qt/citra_qt.cpp
-index ff26cc5..9dab93e 100644
+index ff26cc5..8215dee 100644
 --- a/src/citra_qt/citra_qt.cpp
 +++ b/src/citra_qt/citra_qt.cpp
 @@ -76,6 +76,7 @@
@@ -91,7 +91,7 @@ index ff26cc5..9dab93e 100644
  #include "citra_qt/qt_image_interface.h"
  #include "citra_qt/qt_swizzle.h"
  #include "citra_qt/uisettings.h"
-@@ -1634,17 +1635,26 @@ void GMainWindow::BootGame(const QString& filename) {
+@@ -1634,17 +1635,26 @@
      const std::string path = filename.toStdString();
      auto loader = Loader::GetLoader(path);
  
@@ -123,7 +123,7 @@ index ff26cc5..9dab93e 100644
      }
  
      // Artic Server cannot accept a client multiple times, so multiple loaders are not
-@@ -1667,7 +1677,9 @@ void GMainWindow::BootGame(const QString& filename) {
+@@ -1667,7 +1677,9 @@
      // Save configurations
      UpdateUISettings();
      game_list->SaveInterfaceLayout();
@@ -134,7 +134,7 @@ index ff26cc5..9dab93e 100644
  
      if (!LoadROM(filename)) {
          render_window->ReleaseRenderTarget();
-@@ -1752,6 +1764,104 @@ void GMainWindow::BootGame(const QString& filename) {
+@@ -1752,6 +1764,104 @@
          ShowFullscreen();
      }
  
@@ -239,10 +239,11 @@ index ff26cc5..9dab93e 100644
      OnResumeGame(true);
  }
  
-@@ -1760,6 +1870,16 @@ void GMainWindow::ShutdownGame() {
+@@ -1759,6 +1869,16 @@
+     if (!emulation_running) {
          return;
      }
- 
++
 +    if (osd_overlay) {
 +        osd_overlay->Shutdown();
 +        osd_overlay->disconnect();
@@ -252,10 +253,60 @@ index ff26cc5..9dab93e 100644
 +    osd_game_config.reset();
 +    osd_config_name.clear();
 +    osd_per_game_active = false;
-+
+ 
      if (ui->action_Fullscreen->isChecked()) {
          HideFullscreen();
+@@ -2796,6 +2916,8 @@
+     if (!system.IsPoweredOn()) {
+         return;
      }
++    LOG_INFO(Frontend, "Restart requested: main {}x{} fullscreen {}, render {}x{}", width(), height(),
++             isFullScreen(), render_window->width(), render_window->height());
+     // Make a copy since BootGame edits game_path
+     BootGame(QString(game_path));
+ }
+@@ -2840,6 +2962,9 @@
+ void GMainWindow::OnLoadComplete() {
+     loading_screen->OnLoadComplete();
+     UpdateSecondaryWindowVisibility();
++    LOG_INFO(Frontend, "Load complete: main {}x{} fullscreen {} visible {}, render {}x{} visible {}",
++             width(), height(), isFullScreen(), isVisible(), render_window->width(),
++             render_window->height(), render_window->isVisible());
+ }
+ 
+ void GMainWindow::ToggleFullscreen() {
+@@ -2887,6 +3012,11 @@
+ #ifdef NEEDS_ROUND_CORNERS_FIX
+         WindowCornerManager::instance().blockRoundedCorners(this, true);
+ #endif
++        // The kiosk shell gives a window the screen when it is first mapped; a window shown
++        // before (a restart) keeps its size through set_fullscreen, so map it again.
++        if (isVisible() && screen() != nullptr && size() != screen()->geometry().size()) {
++            hide();
++        }
+         showFullScreen();
+     } else {
+         UISettings::values.renderwindow_geometry = render_window->saveGeometry();
+@@ -2895,6 +3025,9 @@
+ #endif
+         render_window->showFullScreen();
+     }
++    LOG_INFO(Frontend, "ShowFullscreen: single {} main {}x{} fullscreen {}, render {}x{} fullscreen {}",
++             ui->action_Single_Window_Mode->isChecked(), width(), height(), isFullScreen(),
++             render_window->width(), render_window->height(), render_window->isFullScreen());
+ }
+ 
+ void GMainWindow::HideFullscreen() {
+@@ -2913,6 +3046,9 @@
+         render_window->showNormal();
+         render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
+     }
++    LOG_INFO(Frontend, "HideFullscreen: single {} main {}x{} fullscreen {}, render {}x{}",
++             ui->action_Single_Window_Mode->isChecked(), width(), height(), isFullScreen(),
++             render_window->width(), render_window->height());
+ }
+ 
+ void GMainWindow::ToggleWindowMode() {
 diff --git a/src/citra_qt/citra_qt.h b/src/citra_qt/citra_qt.h
 index de46eef..cc9b570 100644
 --- a/src/citra_qt/citra_qt.h
@@ -2966,4 +3017,5 @@ index 23a0513..2ddfeb2 100644
      std::array<OGLSampler, 2> samplers;
  
      // Display information for top and bottom screens respectively
+
 
