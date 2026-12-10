@@ -12,10 +12,50 @@ index 8723f05..c67559e 100644
      qt_image_interface.cpp
      qt_image_interface.h
 diff --git a/src/citra_qt/bootmanager.cpp b/src/citra_qt/bootmanager.cpp
-index 3ccf774..6330394 100644
+index 3ccf774..351cb29 100644
 --- a/src/citra_qt/bootmanager.cpp
 +++ b/src/citra_qt/bootmanager.cpp
-@@ -802,18 +802,18 @@ bool GRenderWindow::InitializeOpenGL() {
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include <algorithm>
+ #include <chrono>
+ #include <thread>
+ #include <QApplication>
+@@ -9,6 +10,7 @@
+ #include <QKeyEvent>
+ #include <QMessageBox>
+ #include <QPainter>
++#include <QScreen>
+ #include <QWindow>
+ #include "citra_qt/bootmanager.h"
+ #include "citra_qt/citra_qt.h"
+@@ -749,8 +751,22 @@
+     setMinimumSize(1, 1);
+ 
+     resize(Core::kScreenTopWidth, Core::kScreenTopHeight + Core::kScreenBottomHeight);
+-    OnMinimalClientAreaChangeRequest(GetActiveConfig().min_client_area_size);
++    // A restart rebuilds the render target after the window left and re-entered fullscreen: a
++    // minimal client area larger than the screen (a custom layout) takes it out again.
++    QWidget* const top_level = window();
++    const bool was_fullscreen = top_level != nullptr && top_level->isFullScreen();
++    auto minimal_area = GetActiveConfig().min_client_area_size;
++    if (const QScreen* screen = top_level ? top_level->screen() : nullptr) {
++        const QSize available = screen->availableGeometry().size();
++        minimal_area.first = std::min<u32>(minimal_area.first, static_cast<u32>(available.width()));
++        minimal_area.second =
++            std::min<u32>(minimal_area.second, static_cast<u32>(available.height()));
++    }
++    OnMinimalClientAreaChangeRequest(minimal_area);
+     OnFramebufferSizeChanged();
++    if (was_fullscreen) {
++        top_level->showFullScreen();
++    }
+     BackupGeometry();
+ 
+     return true;
+@@ -802,18 +818,18 @@
      // WA_DontShowOnScreen, WA_DeleteOnClose
      auto child = new OpenGLRenderWidget(this, system, is_secondary);
      child_widget = child;
@@ -25,17 +65,17 @@ index 3ccf774..6330394 100644
          main_context = std::make_unique<OpenGLSharedContext>();
      }
  
--    auto child_context = CreateSharedContext();
--    child->SetContext(std::move(child_context));
--
--    auto format = child_widget->windowHandle()->format();
 +    auto format = static_cast<OpenGLSharedContext*>(main_context.get())->GetShareContext()->format();
-     format.setSwapInterval(Settings::values.use_vsync.GetValue());
-     child_widget->windowHandle()->setFormat(format);
++    format.setSwapInterval(Settings::values.use_vsync.GetValue());
++    child_widget->windowHandle()->setFormat(format);
 +    child_widget->windowHandle()->create();
 +
-+    auto child_context = CreateSharedContext();
-+    child->SetContext(std::move(child_context));
+     auto child_context = CreateSharedContext();
+     child->SetContext(std::move(child_context));
+-
+-    auto format = child_widget->windowHandle()->format();
+-    format.setSwapInterval(Settings::values.use_vsync.GetValue());
+-    child_widget->windowHandle()->setFormat(format);
  
      return true;
  }
@@ -2926,3 +2966,4 @@ index 23a0513..2ddfeb2 100644
      std::array<OGLSampler, 2> samplers;
  
      // Display information for top and bottom screens respectively
+

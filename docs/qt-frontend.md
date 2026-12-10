@@ -108,7 +108,7 @@ OSD 是 `GRenderWindow` 上的透明原生子表面（`WA_NativeWindow` + `WA_Do
 - System：New 3DS Mode、CPU Clock、Region。
 - 存档界面槽位 1–10 对应核心普通槽位 0–9；核心槽位 0 保留给 Quick Save。
 - 每游戏覆盖启用后，设置写入 `custom/<TitleID>.ini`，不调用全局 `Save()`；删除和重建逻辑已实现。
-- Restart/Exit 有确认页；恢复游戏前会等待导航按钮和摇杆释放。
+- Restart/Exit 有确认页；恢复游戏前会等待导航按钮和摇杆释放。重启后不全屏已修：`GRenderWindow::InitRenderTarget()` 把最小客户区钳制到屏幕尺寸，并在渲染目标重建前记录、重建后恢复全屏（2026-12-10）。
 
 ### 自定义布局编辑器
 

@@ -83,6 +83,13 @@ apply_patches() {
 		ns patch -Np1 -d "$SRC_IN_CHROOT" < \
 			"$ROOT/patches/rf-fwd/azahar-rf-fwd-mali-vulkan.patch" || exit 1
 	fi
+	# ARM64 着色器 JIT 的 CALL/EX2/LG2 压栈用错索引、RET/END 偏移错位，会踩调用者栈
+	# （超级机器人大战BX 的 stack smashing，上游 b6b716b9e4）
+	if ! grep -Fq 'ADD(X29, SP, 0)' \
+		"$tree/src/video_core/shader/shader_jit_a64_compiler.cpp"; then
+		ns patch -Np1 -d "$SRC_IN_CHROOT" < \
+			"$ROOT/patches/rf-fwd/azahar-rf-shader-jit-a64-call-ret.patch" || exit 1
+	fi
 	if [ ! -f "$tree/src/citra_qt/osd_overlay.cpp" ]; then
 		ns patch -Np1 -d "$SRC_IN_CHROOT" < "$ROOT/patches/azahar-rf-darkos.patch" || exit 1
 	fi
