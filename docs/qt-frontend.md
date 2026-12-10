@@ -94,12 +94,12 @@ Vulkan 下 OSD 只有首次打开能上屏是 Qt 6.8 Wayland 的问题：全屏 
 
 OSD 是 `GRenderWindow` 上的透明原生子表面（`WA_NativeWindow` + `WA_DontCreateNativeAncestors`），通过 `QPainter` 绘制。`GRenderWindow` 内部的原生 `OpenGLRenderWidget` 会遮挡普通同级 QWidget，首次绘制后不再产生 `paintEvent`（表现为选择已变化但高亮不动）；成为原生 Wayland 子表面后可稳定叠在 GL 画面上方。状态变化只调用 `repaint()`，不重建表面，因此游戏画面不会闪。菜单输入直读内核 evdev：按名称定位 `rk3562-joystick`（当前为 `/dev/input/event3`），独立线程以非阻塞 `read` 直接解析事件，原子量缓存按键、摇杆和按下计数；16 ms 定时器轮询时把尚未处理的按下计数补放（最多 8 次），避免主线程绘制阻塞期间丢键。这样菜单不经过 SDL，也不消费核心手柄事件。**2126.2 打开菜单时暂停 frame limiter；2127.1 改为不暂停帧推进**（避免 Mali 在 resume 时崩溃），打开期间用 `EVIOCGRAB` 独占手柄，关闭/退出时释放，游戏画面在菜单后继续运行；游戏本身输入仍走 SDL。
 
-改用 evdev 的原因：SDL 手柄轮询会偶发停摆（实测停过约 7 分钟），导致 Select 第一次能弹菜单、之后弹不出；而内核 evdev 始终正常投递按键。直读 evdev 让菜单按键不受 SDL 停摆影响。键码映射：Select=BTN_SELECT(314)、Start=BTN_START(315)、A=BTN_EAST(305)、B=BTN_SOUTH(304)、X=BTN_NORTH(307)、Y=BTN_WEST(308)、L1=BTN_TL(310)、R1=BTN_TR(311)、方向键=BTN_DPAD_*(544–547)，摇杆=ABS_X/ABS_Y。注意本设备物理 A/B 与标准手柄相反，与启动器 SDL 映射 `a:b1,b:b0` 一致。
+改用 evdev 的原因：SDL 手柄轮询会偶发停摆（实测停过约 7 分钟），导致 Select 第一次能弹菜单、之后弹不出；而内核 evdev 始终正常投递按键。直读 evdev 让菜单按键不受 SDL 停摆影响。键码映射：Select=BTN_SELECT(314)、Start=BTN_START(315)、A=BTN_EAST(305)、B=BTN_SOUTH(304)、X=BTN_NORTH(307)、Y=BTN_WEST(308)、L1=BTN_TL(310)、R1=BTN_TR(311)、方向键=BTN_DPAD_*(544–547)，摇杆=ABS_X/ABS_Y，菜单热键=BTN_MODE(316)（掌机 `console_detect -s` 报 `HOTKEY_TYPE=mode`，即 M 键）。注意本设备物理 A/B 与标准手柄相反，与启动器 SDL 映射 `a:b1,b:b0` 一致。
 
-- 短按 Select：打开/关闭菜单。
+- hotkey（M 键）+ X：打开/关闭菜单（2026-12-10 起；此前是短按 Select）。菜单开着时短按 Select 仍可关闭，X 单独按仍是翻页。
 - 界面文案为简体中文 / English；系统页「界面语言」可即时切换，选择写入 `config/azahar-emu/osd.ini` 的 `[ui] language`（`zh` / `en`），重启游戏后保持。`run.sh` 的 fontconfig 会扫描设备 `/usr/share/fonts`，中文由 Noto Sans CJK SC 渲染（设备自带）。
 - 帧率显示：Video 页「显示帧率」开关写入 `osd.ini` 的 `[ui] show_fps`（默认关闭）。开启后 OSD 子表面保持可见，每 500 ms 重绘右上角半透明圆角角标（格式 `NN FPS`，无效时 `-- FPS`）；帧率取 `Core::System::GetInstance().GetLastPerfStats().game_fps`。菜单打开（暂停）时不绘制角标，返回游戏时保持；进程启动时自动恢复，长按退出/退出确认后不再重开。列表行高与可见行数由 `ListRowHeight()` / `ListVisibleRows()` 统一计算，避免长页面的选中行被底部提示栏遮挡。
-- 长按 Select 600 ms：退出游戏。
+- Select + Start：退出游戏（2026-12-10 起，替代长按 Select；设备上 `killer_daemon` 通常先一步 SIGKILL，OSD 自己的组合键处理作为兜底）。
 - D-pad 或左摇杆：导航；左/右调整选项；A：确认；B：返回。
 - L1 或 X：上一页；R1 或 Y：下一页（Main、Video、Audio、System、Controls 循环）。
 - 主菜单：Resume、Save/Load State、State Slot 1–10、Video、Audio、System、Controls、每游戏覆盖、Restart、Exit。
@@ -118,7 +118,7 @@ Screen Layout 选择 `Custom` 或进入 Video 页的 Custom Layout Editor 时，
 - L1 / R1：宽度 −10 / +10 px；X / Y：高度 −10 / +10 px。
 - A：切换编辑 TOP / BOTTOM；Start：恢复默认（TOP `0,0,800,480`，BOTTOM `240,480,320,240`）。
 - B：保存并退出编辑器（菜单停留），写入全局 `[Layout] custom_*` 并应用；布局为全局一套，不随游戏保存。
-- Select：保存并恢复游戏（长按仍为退出游戏）。
+- Select：保存并恢复游戏（Select + Start 仍为退出游戏）。
 
 矩形坐标构成一块虚拟画布（最小 80×60、坐标非负、宽高上限 2048），渲染时 `Layout::CustomFrameLayout` 会把整块画布等比缩放并居中铺进 1024×768 窗口，所以画布超出屏幕也不会被裁切；编辑器右下角显示「画布 W x H  缩放 N%」，与实机画面一致。进入编辑器时会把当前 `layout_option` 切到 Custom（值 6，按每游戏覆盖规则写入），因此编辑器里拖动即时生效；B 保存时调用 `QtConfig::SaveCustomLayoutValues()` 写全局 `custom_*`。
 
@@ -181,8 +181,8 @@ Azahar profile 使用标准 SDL controller 编号：A=0、B=1、X=2、Y=3、Back
 ## 声音与退出
 
 - 音频：`SDL_AUDIODRIVER=alsa`。实机 `/proc/asound/card0/pcm0p/sub0/status` 为 `RUNNING`，`Playback Path` 为 `SPK`。
-- 旧退出方式：按住 Select（Linux 314）再按 Start（315），由 `killer_daemon` 终止 Azahar。
-- OSD 退出方式：长按 Select 600 ms，或在 Exit Game 确认页选择 Yes。
+- 系统退出方式：按住 Select（Linux 314）再按 Start（315），由 `killer_daemon` 终止 Azahar（实测 systemd status 137）。
+- OSD 退出方式：Select + Start（OSD 监听同一组合，但设备上 `killer_daemon` 通常先一步强杀），或在 Exit Game 确认页选择 Yes；长按 Select 退出已移除。
 - `run.sh` 清理 Weston、恢复 CPU/GPU/DMC governor、重启 `killer_daemon` 和 `ogage`、启动 ES，并恢复亮度与音频路径。
 
 ## EmulationStation 集成
@@ -203,7 +203,7 @@ dArkOS4RK3562 的 `rootfs/usr/local/bin/azahar.sh` 是唯一的 ES 入口，支�
 </emulators>
 ```
 
-在 ES 的 3DS 游戏启动选择中选 `azahar-qt` 即可进入 Qt 前端；独立会话中 OSD 的 Exit 确认和长按 Select 会结束 Azahar 进程，`run.sh` 随后恢复 ES。非独立会话仍保留原来的 Qt 游戏列表行为。
+在 ES 的 3DS 游戏启动选择中选 `azahar-qt` 即可进入 Qt 前端；独立会话中 OSD 的 Exit 确认和 Select + Start 会结束 Azahar 进程，`run.sh` 随后恢复 ES。非独立会话仍保留原来的 Qt 游戏列表行为。
 
 ## 实机验证结果与剩余项
 
@@ -233,7 +233,7 @@ dArkOS4RK3562 的 `rootfs/usr/local/bin/azahar.sh` 是唯一的 ES 入口，支�
 
 仍需人工或后续测试确认：
 
-- 实体手柄的 ABXY 方位、手感、方向键、摇杆和扳机仍需人工确认；实体长按 Select 退出尚未人工验证。
+- 实体手柄的 ABXY 方位、手感、方向键、摇杆和扳机仍需人工确认；hotkey + X 开关菜单、Select + Start 退出已在 2026-12-10 实测（长按 Select 退出已移除）。
 - OSD 其他设置保存（模拟速度已验证）、每游戏覆盖删除/重建、Restart 确认需继续实机验证。
 - 实际听感与音量。
 - Vulkan 长时间运行的性能与稳定性：malisx2 0.7.0 已跑通约 58.8 FPS（马里奥赛车7，约 3 分钟）；0 帧卡顿未做长测。

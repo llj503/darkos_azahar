@@ -36,7 +36,7 @@
 | 渲染 | OpenGL ES 3.2，ARM / Mali-G52；Vulkan（libmali / malisx2 ICD）可选 |
 | 图形接口 | OSD 视频页「图形接口」可切 OpenGL / Vulkan（全局配置，重启游戏生效）；Vulkan 经 `/opt/vita3k/wsi` 隐式 WSI 层实机进游戏，OSD 反复开关、翻页正常；另有「Vulkan 驱动」可在 libmali / malisx2 间切换（malisx2 0.6.1 时跑通进游戏与 OSD 操作，现为 0.7.0）；历史默认 OpenGL + libmali，主线候选用每游戏 Vulkan + malisx2 0.7.0 |
 | 声音 | ALSA PCM `RUNNING`，`Playback Path=SPK` |
-| OSD | 原生 Wayland 子表面叠在 GL 画面上，界面支持简体中文 / English（系统页切换，写入 `osd.ini` 持久化）；短按 Select 反复开关、长按退出、方向高亮跟手、游戏画面不闪；L1/R1（及 X/Y）切换 主菜单/视频/音频/系统/操作说明 页；Video 页含可视化自定义布局编辑器、「模拟速度」百分比（25% / 50% / 100%（原生）/ 不限速）和「显示帧率」开关（关闭菜单后右上角 FPS 角标，500 ms 刷新）；自动菜单操作触发读档并成功恢复；Exit 确认后结束独立会话并恢复 ES |
+| OSD | 原生 Wayland 子表面叠在 GL 画面上，界面支持简体中文 / English（系统页切换，写入 `osd.ini` 持久化）；hotkey（M 键）+ X 反复开关、Select + Start 退出、方向高亮跟手、游戏画面不闪；L1/R1（及 X/Y）切换 主菜单/视频/音频/系统/操作说明 页；Video 页含可视化自定义布局编辑器、「模拟速度」百分比（25% / 50% / 100%（原生）/ 不限速）和「显示帧率」开关（关闭菜单后右上角 FPS 角标，500 ms 刷新）；自动菜单操作触发读档并成功恢复；Exit 确认后结束独立会话并恢复 ES |
 | 自定义布局 | 编辑器可拖动/缩放 TOP/BOTTOM 双屏矩形：D-pad 或摇杆移动、L1/R1 调宽、X/Y 调高、A 切屏、Start 重置、B 保存；布局为全局一套，B 时写入 `[Layout] custom_*` 并即时应用；画布超出 1024×768 时自动等比缩放居中，双屏完整显示 |
 | 自定义背景 | Video 页「背景图片」从 `share/azahar-emu/backgrounds/` 发现 png/jpg/jpeg/webp/bmp，即时生效并持久化到 `config/azahar-emu/osd.ini`；OpenGL 渲染器在双屏之下绘制全屏背景并等比裁剪，实机帧缓冲回读四角像素与测试图一致 |
 | 槽位 1 存档 | 原始约 309 MB，压缩约 20 MB，保存约 16.9 秒，峰值约 800 MB |
@@ -60,7 +60,7 @@
 - Qt 6.8 Wayland 的 OSD 重开：全屏 WSI 子表面遮挡主窗口后，Weston 不再回主窗口的 frame callback；Qt 6.8 100 ms 超时后把主窗口置为 inexposed（`QWaylandWindow::isExposed()` 对子表面取父窗口状态），之后 OSD 子表面 `show()` 不再收到 expose，表现为 Vulkan 下 OSD 只有第一次打开能上屏。启动器设置 `QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=0` 禁用该超时，Vulkan / OpenGL 各连续 3 轮开关与翻页均正常。
 - dArkOS4RK3562 的 `azahar.sh` 在 ES 的 Qt 分支复用 `azahar-dec.sh`，并把 `AZAHAR_USER_DIR` 指向 Qt 的 `share/azahar-emu`，避免解密包装把 NAND/SDMC 写到 RetroArch 目录；核心分支解密后通过 `AZAHAR_MODE=core` 回到 `azahar.sh` 启动 RetroArch。
 - 数据目录为 `share/azahar-emu`，配置为 `config/azahar-emu/qt-config.ini`，内部日志为 `share/azahar-emu/log/azahar_log.txt`。
-- `src/citra_qt/osd_overlay.*` 实现透明游戏内 OSD：简体中文 / English 双语界面、短按 Select 开关、长按 600 ms 退出、存档/读档、视频/音频/系统设置、可视化布局编辑器、每游戏覆盖和确认页。
+- `src/citra_qt/osd_overlay.*` 实现透明游戏内 OSD：简体中文 / English 双语界面、hotkey（M 键，BTN_MODE）+ X 开关、Select + Start 退出（菜单开着时短按 Select 仍关闭）、存档/读档、视频/音频/系统设置、可视化布局编辑器、每游戏覆盖和确认页。
 - 界面语言：系统页「界面语言」（中文 / English）即时重建全部页面与提示，写入 `osd.ini` 的 `[ui] language`（`zh` / `en`，默认中文）；进程启动时读取，因此重启游戏后保持。文案集中在 `Tr(中文, English)` 辅助函数，覆盖菜单、页签、横幅提示、布局编辑器和底部按键提示。
 - 帧率显示：Video 页「显示帧率」写 `osd.ini` 的 `[ui] show_fps`（默认关闭）。开启后 OSD 子表面保持可见，`PollInput` 每 500 ms 重绘右上角圆角角标；帧率取 `Core::System::GetInstance().GetLastPerfStats().game_fps`（主窗口每秒 `GetAndResetPerfStats` 写入，`GetLastPerfStats` 非破坏性读取），无效时显示 `-- FPS`。菜单打开（暂停）时不绘制角标，返回游戏由 `FinishResume` 保持角标；长按退出和退出确认后设置 `m_exiting`，避免角标在退出过程中重新出现。列表行高与可见行数统一由 `ListRowHeight()` / `ListVisibleRows()` 计算，修复视频页第 10 项起选中行不滚动、被底部提示栏遮挡的问题。
 - 模拟速度：Video 页「模拟速度」按原生速度百分比写入 `frame_limit`（25% / 50% / 100%（原生）/ 不限速）。旧版把该百分比误标成 FPS，选「30 FPS」实际是 30% 速度，60 FPS 游戏只剩 18 FPS；已改为百分比选项。每游戏覆盖保存已实机验证（50% → 100% 均正确写入 `custom/0004000000137E00.ini`）；Vulkan + 100% 下文件选择画面实测 58 FPS。
@@ -77,7 +77,7 @@
 
 剩余项：
 
-- 实体手柄 ABXY 方位、手感、方向键、摇杆和扳机仍需人工确认。OSD 的 Select 反复开关、方向/摇杆高亮跟手、L1/R1 翻页、画面不闪、自定义布局编辑器已实机确认；FPS 角标的开关、500 ms 刷新、重启保持、关闭消失与英文文案已实机确认。
+- 实体手柄 ABXY 方位、手感、方向键、摇杆和扳机仍需人工确认。OSD 的 hotkey + X 开关、Select + Start 退出、方向/摇杆高亮跟手、L1/R1 翻页、画面不闪、自定义布局编辑器已实机确认；FPS 角标的开关、500 ms 刷新、重启保持、关闭消失与英文文案已实机确认。
 - OSD 其他设置保存（模拟速度已验证）、每游戏覆盖删除/重建、Restart 确认需继续实机验证。
 - 实际听感未验证，只有 PCM 与输出路径证据。
 - Vulkan 长时间运行性能与稳定性：关卡内偶发 0 FPS 卡顿，正在定位（见下节）。
@@ -160,6 +160,7 @@ scripts/fix-gcc-compat.py              gcc 比 clang 严格的三处等价改写
 - 实机（2026-12-09，malisx2 0.6.2）：8 分 46 秒无崩溃，FPS 与 2126.2 性能版持平或更高；平均 CPU 111.5%、峰值 RSS 1.16 GB、最高温度 77.4°C（2126.2 性能版 87.5–94.5% / 0.89–1.25 GB / 61.7°C）
 - 实机（2026-12-09，malisx2 **0.7.0**）：升级驱动并清空管线缓存后《马里奥赛车7》约 58.8 FPS（`ReportGpuTime` 300 VBlanks/5.1 s）、GPU 25% 占用、4.33 ms/VBlank；约 3 分钟内 RSS 995→1007 MB 平稳、温度 61–62°C、进程 CPU 约 46%，无崩溃
 - libmali 也能稳定运行；**切换 Vulkan 驱动或升级 malisx2 后必须清 `shaders/vulkan/pipeline/*.bin`**，否则会 SIGSEGV（2026-12-09 的两次崩溃都是混用缓存导致）
-- 设备 `/opt/azahar/azahar-qt` 已是该候选（SHA `1449ee8a…`）。设备上的 2126.2/2127.1 副本已清理，回退靠宿主产物：2126.2 性能版在 dArkOS4RK3562 工作区 `rootfs/opt/azahar/azahar-qt`（SHA `5b3511…`，也可用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1` 重编），2127.1 修复版在宿主 `~/darkos-build/out/azahar-qt-arm64-2127.1`（`e823ab08…`），候选在 `~/darkos-build/out/azahar-rf-fwd-arm64-9399f27`
+- 设备 `/opt/azahar/azahar-qt` 是该候选的重建版（SHA `741383e9…`，2026-12-10，OSD 按键改为 hotkey + X / Select + Start；此前为 `1449ee8a…`，设备备份 `/home/ark/azahar-qt-1449ee8a-backup-20261209`）。设备上的 2126.2/2127.1 副本已清理，回退靠宿主产物：2126.2 性能版在 dArkOS4RK3562 工作区 `rootfs/opt/azahar/azahar-qt`（SHA `5b3511…`，也可用 `AZAHAR_TAG=2126.2 AZAHAR_CORE_PATCHES=1` 重编），2127.1 修复版在宿主 `~/darkos-build/out/azahar-qt-arm64-2127.1`（`e823ab08…`），候选在 `~/darkos-build/out/azahar-rf-fwd-arm64-9399f27`
+- OSD 按键（2026-12-10 实测）：hotkey（M 键 = BTN_MODE）+ X 打开/关闭菜单，Select 不再打开菜单，Select + Start 退出（长按 Select 退出已移除）。实测日志 `OSD opened` → `OSD resumed` 一次，退出时由 `killer_daemon` 先一步 SIGKILL（systemd status 137），ES 恢复
 - 设备 `/usr/local/bin/azahar.sh` 已无 `azahar-rf` 分支，RF 测试槽位已清理；测试时用 `/opt/azahar-rf/run.sh` 直接启动
 - 遗留：9399f27 默认每 5 秒输出一次 `ReportGpuTime`（带每 draw/pass 计数），CPU/温度高于 2126.2 性能版；如需可加补丁关闭后复测
